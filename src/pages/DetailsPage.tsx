@@ -20,7 +20,12 @@ import { useAddonStreams, useCorsConfig, useMetaDetail } from '../hooks/useStrem
 import { useAppStore } from '../store/useAppStore';
 import { StreamItem } from '../components/media/StreamItem';
 import { Modal } from '../components/ui/Modal';
-import { buildLocalTorrentStreamUrl, buildMagnetUrl } from '../services/streamParser';
+import {
+  buildLocalTorrentStreamUrl,
+  buildMagnetUrl,
+  evaluateStreamCompatibility,
+  parseStreamMetadata,
+} from '../services/streamParser';
 import { checkTorboxCachedHashes, resolveTorboxTorrentStream } from '../services/torboxService';
 import { enterImmersivePlayerMode, exitImmersivePlayerMode } from '../utils/fullscreen';
 import type { StremioStream, StremioVideo } from '../types/stremio';
@@ -44,6 +49,7 @@ export function DetailsPage() {
   const [p2pStreamModal, setP2pStreamModal] = useState<StremioStream | null>(null);
   const [resolvingTorbox, setResolvingTorbox] = useState(false);
   const [torboxCachedMap, setTorboxCachedMap] = useState<Record<string, boolean>>({});
+  const [onlyCompatible, setOnlyCompatible] = useState(false);
 
   const { data: meta, isLoading: metaLoading, isError: metaError } = useMetaDetail(type, id);
 
@@ -331,7 +337,35 @@ export function DetailsPage() {
 
   const visibleGroups =
     addonFilter === 'all' ? groups : groups.filter((g) => g.addon.id === addonFilter);
-  const totalStreams = visibleGroups.reduce((acc, g) => acc + g.streams.length, 0);
+
+  const canResolveP2p = Boolean(
+    settings.torrentServerEnabled ||
+      (settings.torboxApiKey?.trim() && settings.corsProxyEnabled),
+  );
+
+  const sortedEntries = useMemo(() => {
+    const entries = visibleGroups.flatMap((group) =>
+      group.streams.map((stream, sIdx) => {
+        const parsed = parseStreamMetadata(stream);
+        const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
+        return {
+          addon: group.addon,
+          stream,
+          sIdx,
+          compatible: compat.compatible,
+        };
+      }),
+    );
+
+    entries.sort((a, b) => Number(b.compatible) - Number(a.compatible));
+    return entries;
+  }, [visibleGroups, canResolveP2p]);
+
+  const compatibleCount = sortedEntries.filter((e) => e.compatible).length;
+  const displayedEntries = onlyCompatible
+    ? sortedEntries.filter((e) => e.compatible)
+    : sortedEntries;
+  const totalStreams = sortedEntries.length;
 
   if (metaLoading) {
     return (
@@ -713,6 +747,19 @@ export function DetailsPage() {
 
               <button
                 type="button"
+                onClick={() => setOnlyCompatible((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  onlyCompatible
+                    ? 'bg-emerald-500/20 border-emerald-500/45 text-emerald-200'
+                    : 'bg-[#121216] border-white/10 text-zinc-300 hover:text-white'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                Apenas compatíveis ({compatibleCount})
+              </button>
+
+              <button
+                type="button"
                 onClick={() => void refetchAll()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-200"
               >
@@ -740,27 +787,38 @@ export function DetailsPage() {
               <Loader2 className="w-5 h-5 animate-spin text-violet-400" />
               Buscando streams nos addons ativos...
             </div>
-          ) : totalStreams === 0 ? (
-            <div className="nv-surface rounded-2xl p-8 text-center text-sm text-zinc-400">
-              Nenhum stream disponível para este título nos addons selecionados.
+          ) : displayedEntries.length === 0 ? (
+            <div className="nv-surface rounded-2xl p-8 text-center space-y-3 text-sm text-zinc-400">
+              <p>
+                {onlyCompatible
+                  ? 'Nenhum stream 100% compatível com o player do navegador foi encontrado nesta fonte (os disponíveis são MKV/HEVC). Desative "Apenas compatíveis" para abrir via Infuse ou VLC.'
+                  : 'Nenhum stream disponível para este título nos addons selecionados.'}
+              </p>
+              {onlyCompatible && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyCompatible(false)}
+                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white"
+                >
+                  Mostrar todas as fontes ({totalStreams})
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
-              {visibleGroups.map((group) =>
-                group.streams.map((stream, sIdx) => (
-                  <StreamItem
-                    key={`${group.addon.id}-${sIdx}-${stream.url || stream.infoHash || sIdx}`}
-                    stream={stream}
-                    addonName={group.addon.manifest.name}
-                    torboxCached={
-                      stream.infoHash
-                        ? Boolean(torboxCachedMap[stream.infoHash.toLowerCase()])
-                        : false
-                    }
-                    onPlay={(s) => void handlePlayStream(s)}
-                  />
-                )),
-              )}
+              {displayedEntries.map(({ addon, stream, sIdx }) => (
+                <StreamItem
+                  key={`${addon.id}-${sIdx}-${stream.url || stream.infoHash || sIdx}`}
+                  stream={stream}
+                  addonName={addon.manifest.name}
+                  torboxCached={
+                    stream.infoHash
+                      ? Boolean(torboxCachedMap[stream.infoHash.toLowerCase()])
+                      : false
+                  }
+                  onPlay={(s) => void handlePlayStream(s)}
+                />
+              ))}
             </div>
           )}
         </section>

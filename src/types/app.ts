@@ -98,6 +98,7 @@ export interface ParsedStreamInfo {
   hdr?: 'DV' | 'HDR10+' | 'HDR';
   codec?: string;
   audio?: string;
+  fileExtension?: string;
   isCached?: boolean;
   isUncachedDebrid?: boolean;
   debridService?: string;

@@ -1,13 +1,13 @@
-import { Play, Copy, ExternalLink, Zap, AlertTriangle, Magnet } from 'lucide-react';
+import { Play, Copy, ExternalLink, Zap, AlertTriangle, Magnet, CheckCircle2 } from 'lucide-react';
 import type { StremioStream } from '../../types/stremio';
 import {
   buildExternalPlayerUrls,
   buildMagnetUrl,
+  evaluateStreamCompatibility,
   parseStreamMetadata,
 } from '../../services/streamParser';
 import { Badge } from '../ui/Toast';
 import { useAppStore } from '../../store/useAppStore';
-import { isAppleMobileDevice } from '../../utils/fullscreen';
 
 interface StreamItemProps {
   stream: StremioStream;
@@ -18,27 +18,19 @@ interface StreamItemProps {
 
 export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamItemProps) {
   const pushToast = useAppStore((s) => s.pushToast);
-  const torrentServerEnabled = useAppStore((s) => s.profileData.settings.torrentServerEnabled);
-  const torboxEnabled = useAppStore((s) => Boolean(s.profileData.settings.torboxApiKey?.trim()));
+  const settings = useAppStore((s) => s.profileData.settings);
+  const torrentServerEnabled = settings.torrentServerEnabled;
+  const torboxEnabled = Boolean(settings.torboxApiKey?.trim());
+  const canResolveTorboxHere = torboxEnabled && settings.corsProxyEnabled;
+  const canResolveP2p = Boolean(torrentServerEnabled || canResolveTorboxHere);
+
   const parsed = parseStreamMetadata(stream);
+  const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
   const playableUrl = stream.url ?? stream.externalUrl;
   const magnetUrl = !playableUrl ? buildMagnetUrl(stream) : null;
   const canPlayInBrowser = Boolean(
     stream.url || (stream.infoHash && (torboxEnabled || torrentServerEnabled)),
   );
-
-  const browserSupportsHevc =
-    typeof document !== 'undefined' &&
-    document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '';
-  const isIosDevice = isAppleMobileDevice();
-  const isMkvStream = /\.mkv(\?|$|\s)/i.test(
-    `${stream.behaviorHints?.filename ?? ''} ${parsed.cleanDescription} ${stream.url ?? ''}`,
-  );
-  const mayLackVideoCodec =
-    canPlayInBrowser &&
-    (parsed.hdr === 'DV' ||
-      (parsed.codec === 'HEVC' && !browserSupportsHevc) ||
-      (isIosDevice && isMkvStream));
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -69,9 +61,11 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
       >
         <div
           className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
-            canPlayInBrowser
-              ? 'bg-violet-600/20 border-violet-500/40 text-violet-300'
-              : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+            compat.compatible
+              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+              : canPlayInBrowser
+                ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                : 'bg-zinc-800/70 border-white/10 text-zinc-400'
           }`}
         >
           {canPlayInBrowser ? (
@@ -92,6 +86,27 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {parsed.fileExtension && (
+              <Badge
+                variant={
+                  parsed.fileExtension === 'MP4' || parsed.fileExtension === 'HLS'
+                    ? 'cyan'
+                    : parsed.fileExtension === 'MKV' || parsed.fileExtension === 'AVI'
+                      ? 'amber'
+                      : 'default'
+                }
+              >
+                {parsed.fileExtension}
+              </Badge>
+            )}
+            {compat.compatible ? (
+              <Badge variant="emerald">
+                <CheckCircle2 className="w-3 h-3" />
+                Compatível
+              </Badge>
+            ) : (
+              compat.reason && <Badge variant="amber">{compat.reason}</Badge>
+            )}
             {parsed.resolution && (
               <Badge variant={parsed.resolution === '4K' ? 'primary' : 'cyan'}>
                 {parsed.resolution}
@@ -114,13 +129,6 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
               </Badge>
             )}
             {parsed.codec && <Badge>{parsed.codec}</Badge>}
-            {mayLackVideoCodec && (
-              <Badge variant="amber">
-                {isIosDevice && isMkvStream
-                  ? 'MKV (Use Infuse/VLC no iOS)'
-                  : 'Codec pode exigir VLC'}
-              </Badge>
-            )}
             {parsed.audio && <Badge>{parsed.audio}</Badge>}
             {parsed.sizeLabel && <Badge>{parsed.sizeLabel}</Badge>}
             {parsed.seeders !== undefined && <Badge>👤 {parsed.seeders}</Badge>}

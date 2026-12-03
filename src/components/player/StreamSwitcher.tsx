@@ -88,6 +88,19 @@ export function StreamSwitcher({
                   {parsed.cleanDescription}
                 </p>
                 <div className="flex flex-wrap gap-1 mt-1.5">
+                  {parsed.fileExtension && (
+                    <Badge
+                      variant={
+                        parsed.fileExtension === 'MP4' || parsed.fileExtension === 'HLS'
+                          ? 'cyan'
+                          : parsed.fileExtension === 'MKV'
+                            ? 'amber'
+                            : 'default'
+                      }
+                    >
+                      {parsed.fileExtension}
+                    </Badge>
+                  )}
                   {parsed.resolution && <Badge variant="cyan">{parsed.resolution}</Badge>}
                   {parsed.hdr && <Badge variant="amber">{parsed.hdr}</Badge>}
                   {parsed.isCached && <Badge variant="emerald">{parsed.debridService || 'Cached'}</Badge>}

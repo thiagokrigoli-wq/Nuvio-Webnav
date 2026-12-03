@@ -1,5 +1,6 @@
 import type { ParsedStreamInfo } from '../types/app';
 import type { StremioStream } from '../types/stremio';
+import { isAppleMobileDevice } from '../utils/fullscreen';
 
 const LANGUAGE_PATTERNS: Array<{ regex: RegExp; label: string }> = [
   { regex: /\b(pt-?br|dublado|portugu[eê]s|brazil|bra)\b/i, label: 'PT-BR' },
@@ -91,11 +92,24 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   const isMagnetOrInfoHash = Boolean(stream.infoHash && !stream.url);
   const isDirectPlayable = Boolean(url && /^https?:\/\//i.test(url) && !stream.behaviorHints?.notWebReady);
 
+  let fileExtension: string | undefined;
+  const extSource = `${stream.behaviorHints?.filename ?? ''} ${url} ${rawDesc} ${rawName}`;
+  if (isHls) {
+    fileExtension = 'HLS';
+  } else {
+    const extMatch = extSource.match(/\.(mp4|mkv|webm|avi|mov|m4v|ts)(?=[\s?&#"')\]]|$)/i);
+    if (extMatch) {
+      const ext = extMatch[1].toUpperCase();
+      fileExtension = ext === 'M4V' ? 'MP4' : ext;
+    }
+  }
+
   return {
     resolution,
     hdr,
     codec,
     audio,
+    fileExtension,
     isCached,
     isUncachedDebrid,
     debridService,
@@ -108,6 +122,60 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
     cleanTitle: rawName || 'Stream',
     cleanDescription: rawDesc || stream.behaviorHints?.filename || url || 'Fonte sem descrição',
   };
+}
+
+let cachedHevcSupport: boolean | null = null;
+export function browserSupportsHevc(): boolean {
+  if (cachedHevcSupport !== null) return cachedHevcSupport;
+  if (typeof document === 'undefined') return false;
+  const v = document.createElement('video');
+  cachedHevcSupport =
+    v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '' ||
+    v.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"') !== '';
+  return cachedHevcSupport;
+}
+
+export function evaluateStreamCompatibility(
+  stream: StremioStream,
+  parsed: ParsedStreamInfo,
+  canResolveP2p = false,
+): { compatible: boolean; reason?: string } {
+  if (!stream.url && !stream.externalUrl) {
+    if (!stream.infoHash || !canResolveP2p) {
+      return { compatible: false, reason: 'Torrent P2P' };
+    }
+  }
+
+  const isIos = isAppleMobileDevice();
+  const ext = parsed.fileExtension;
+
+  if (isIos) {
+    if (ext === 'MKV' || ext === 'AVI' || ext === 'TS') {
+      return { compatible: false, reason: `${ext} (Use Infuse/VLC no iOS)` };
+    }
+    if (parsed.audio === 'DTS' || parsed.audio === 'TrueHD' || parsed.audio === 'AC3') {
+      return { compatible: false, reason: `Áudio ${parsed.audio} (Use Infuse/VLC)` };
+    }
+    if (parsed.hdr === 'DV' && ext !== 'MP4' && ext !== 'HLS') {
+      return { compatible: false, reason: 'Dolby Vision (Use Infuse)' };
+    }
+    return { compatible: true };
+  }
+
+  if (ext === 'AVI') {
+    return { compatible: false, reason: 'AVI (Use VLC)' };
+  }
+  if (parsed.hdr === 'DV') {
+    return { compatible: false, reason: 'Dolby Vision (Pode exigir VLC)' };
+  }
+  if (parsed.codec === 'HEVC' && !browserSupportsHevc()) {
+    return { compatible: false, reason: 'HEVC não suportado (Use VLC)' };
+  }
+  if (parsed.audio === 'DTS' || parsed.audio === 'TrueHD') {
+    return { compatible: false, reason: `Áudio ${parsed.audio} (Pode exigir VLC)` };
+  }
+
+  return { compatible: true };
 }
 
 export function buildExternalPlayerUrls(streamUrl: string) {
