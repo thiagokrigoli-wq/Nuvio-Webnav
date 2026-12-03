@@ -22,6 +22,7 @@ import { StreamItem } from '../components/media/StreamItem';
 import { Modal } from '../components/ui/Modal';
 import { buildLocalTorrentStreamUrl, buildMagnetUrl } from '../services/streamParser';
 import { checkTorboxCachedHashes, resolveTorboxTorrentStream } from '../services/torboxService';
+import { enterImmersivePlayerMode, exitImmersivePlayerMode } from '../utils/fullscreen';
 import type { StremioStream, StremioVideo } from '../types/stremio';
 
 export function DetailsPage() {
@@ -223,6 +224,7 @@ export function DetailsPage() {
     if (!stream.url && stream.infoHash) {
       const torboxKey = settings.torboxApiKey?.trim();
       if (torboxKey) {
+        void enterImmersivePlayerMode();
         setResolvingTorbox(true);
         try {
           const epSeason = type === 'series' ? (selectedVideo?.season ?? selectedSeason) : undefined;
@@ -257,6 +259,7 @@ export function DetailsPage() {
           });
           return;
         } catch (err) {
+          void exitImmersivePlayerMode();
           pushToast(
             err instanceof Error ? err.message : 'Erro ao resolver stream via TorBox.',
             'error',
@@ -270,6 +273,7 @@ export function DetailsPage() {
       if (settings.torrentServerEnabled && settings.torrentServerUrl.trim()) {
         const localHttpUrl = buildLocalTorrentStreamUrl(stream, settings.torrentServerUrl);
         if (localHttpUrl) {
+          void enterImmersivePlayerMode();
           const watchPath =
             type === 'series' && selectedVideo
               ? `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${selectedVideo.season ?? selectedSeason}/${selectedVideo.episode ?? selectedVideo.number ?? 1}`
@@ -305,6 +309,7 @@ export function DetailsPage() {
       return;
     }
 
+    void enterImmersivePlayerMode();
     const watchPath =
       type === 'series' && selectedVideo
         ? `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${selectedVideo.season ?? selectedSeason}/${selectedVideo.episode ?? selectedVideo.number ?? 1}`
@@ -446,6 +451,7 @@ export function DetailsPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    void enterImmersivePlayerMode();
                     const watchPath =
                       type === 'series' &&
                       latestTitleHistory.season !== undefined &&

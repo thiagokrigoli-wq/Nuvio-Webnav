@@ -3,6 +3,7 @@ import { Play, X } from 'lucide-react';
 import type { WatchHistoryItem } from '../../types/app';
 import { useAppStore } from '../../store/useAppStore';
 import { useMetaDetail } from '../../hooks/useStremioQueries';
+import { enterImmersivePlayerMode } from '../../utils/fullscreen';
 
 export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
   const navigate = useNavigate();
@@ -18,6 +19,7 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
   const displayImage = item.background || item.poster || meta?.background || meta?.poster;
 
   const handleResume = () => {
+    void enterImmersivePlayerMode();
     const watchPath =
       item.type === 'series' && item.season !== undefined && item.episode !== undefined
         ? `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}/${item.season}/${item.episode}`

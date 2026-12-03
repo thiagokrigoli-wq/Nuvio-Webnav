@@ -32,6 +32,13 @@ import {
 } from '../../services/subtitleService';
 import { applyCorsProxy } from '../../services/stremioClient';
 import { buildExternalPlayerUrls } from '../../services/streamParser';
+import {
+  enterImmersivePlayerMode,
+  exitImmersivePlayerMode,
+  isMobileViewport,
+  lockLandscapeOrientation,
+  togglePlayerFullscreen,
+} from '../../utils/fullscreen';
 import { SubtitleOverlay } from './SubtitleOverlay';
 import { SubtitleMenu, type ActiveSubtitleOption } from './SubtitleMenu';
 import { StreamSwitcher } from './StreamSwitcher';
@@ -342,16 +349,39 @@ export function VideoPlayer({
   }, [onBack, persistProgress, pokeControls, showSpeedMenu, showStreamSwitcher, showSubMenu]);
 
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (active) {
+        void lockLandscapeOrientation();
+      }
+    };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    if (!document.fullscreenElement) {
+      void enterImmersivePlayerMode(containerRef.current);
+    } else {
+      void lockLandscapeOrientation();
+    }
+    return () => {
+      void exitImmersivePlayerMode();
+    };
   }, []);
 
   const togglePlay = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) void video.play();
-    else video.pause();
+    if (video.paused) {
+      void video.play();
+      if (isMobileViewport() && !document.fullscreenElement) {
+        void togglePlayerFullscreen(containerRef.current, video);
+      }
+    } else {
+      video.pause();
+    }
     pokeControls();
   };
 
@@ -363,25 +393,7 @@ export function VideoPlayer({
   };
 
   const toggleFullscreen = async () => {
-    const el = containerRef.current;
-    const video = videoRef.current as
-      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
-      | null;
-    if (!el) return;
-
-    if (!document.fullscreenElement) {
-      if (typeof el.requestFullscreen === 'function') {
-        try {
-          await el.requestFullscreen();
-          return;
-        } catch {
-          // Fall back to iOS Safari native video fullscreen below
-        }
-      }
-      video?.webkitEnterFullscreen?.();
-    } else if (typeof document.exitFullscreen === 'function') {
-      await document.exitFullscreen().catch(() => {});
-    }
+    await togglePlayerFullscreen(containerRef.current, videoRef.current);
   };
 
   const togglePiP = async () => {
