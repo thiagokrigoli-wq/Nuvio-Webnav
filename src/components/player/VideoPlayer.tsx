@@ -130,6 +130,7 @@ export function VideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaErrorDetail, setMediaErrorDetail] = useState<string | null>(null);
   const [useProxyForStream, setUseProxyForStream] = useState(false);
   const [noVideoTrackWarning, setNoVideoTrackWarning] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -218,6 +219,7 @@ export function VideoPlayer({
     if (!video || !streamUrl) return;
 
     setMediaError(null);
+    setMediaErrorDetail(null);
     setNoVideoTrackWarning(false);
     setIsInitialLoading(true);
     setIsBuffering(false);
@@ -576,21 +578,36 @@ export function VideoPlayer({
         onError={() => {
           setIsInitialLoading(false);
           setIsBuffering(false);
-          const errCode = videoRef.current?.error?.code;
+          const err = videoRef.current?.error;
+          const errCode = err?.code;
+          const rawMsg = err?.message?.trim() ?? '';
           const isMixedContent =
             window.location.protocol === 'https:' && streamUrl.startsWith('http://');
+
+          if (errCode) {
+            setMediaErrorDetail(
+              `Código ${errCode}${rawMsg ? ` • ${rawMsg}` : ''}`,
+            );
+          }
+
+          const looksLikeHttpOrOpenFailure =
+            /COULD_NOT_OPEN|HTTP|403|404|502|503|NOT_OPEN|NETWORK|EMPTY_SRC/i.test(rawMsg);
 
           if (isMixedContent) {
             setMediaError(
               'O navegador bloqueou este stream HTTP dentro de uma página HTTPS (Mixed Content). Ative um CORS Proxy HTTPS nas Configurações ou use um player externo.',
             );
+          } else if (looksLikeHttpOrOpenFailure) {
+            setMediaError(
+              'Não foi possível abrir o link deste stream (o servidor pode estar offline, bloqueando o navegador ou o link expirou). Tente outra fonte ou abra no VLC.',
+            );
           } else if (errCode === 3 || errCode === 4) {
             setMediaError(
-              'O navegador não conseguiu decodificar este formato/codec (ex.: MKV com áudio DTS/AC3 ou stream indisponível). Tente outro stream ou abra em um player externo.',
+              'O navegador não conseguiu reproduzir este arquivo (pode ser codec/formato incompatível — como HEVC, Dolby Vision, AC3/DTS ou MKV — ou link recusado pelo servidor). Tente outro stream ou abra em um player externo.',
             );
           } else {
             setMediaError(
-              'Erro de rede ao carregar o stream no navegador. Verifique a URL ou use um player externo abaixo.',
+              'Erro de rede ao carregar o stream no navegador. Verifique a URL, tente outra fonte ou use um player externo abaixo.',
             );
           }
         }}
@@ -746,7 +763,19 @@ export function VideoPlayer({
               Reprodução direta indisponível
             </h2>
             <p className="text-sm text-zinc-300 leading-relaxed">{mediaError}</p>
+            {mediaErrorDetail && (
+              <p className="text-[11px] font-mono text-zinc-400 bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 break-all">
+                {mediaErrorDetail}
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowStreamSwitcher(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold"
+              >
+                <Layers className="w-4 h-4" /> Trocar Stream
+              </button>
               {cors.enabled && cors.proxyUrl.trim() && !useProxyForStream && (
                 <button
                   type="button"
@@ -761,7 +790,7 @@ export function VideoPlayer({
                 onClick={() => void handleCopyStream()}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-sm font-medium text-white"
               >
-                <Copy className="w-4 h-4" /> Copiar Link do Stream
+                <Copy className="w-4 h-4" /> Copiar Link
               </button>
               <button
                 type="button"
@@ -773,17 +802,20 @@ export function VideoPlayer({
               <button
                 type="button"
                 onClick={() => openExternal('infuse')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-sm font-medium"
               >
-                <ExternalLink className="w-4 h-4" /> Abrir no Infuse
+                <ExternalLink className="w-4 h-4" /> Infuse
               </button>
             </div>
             <button
               type="button"
-              onClick={() => setShowStreamSwitcher(true)}
-              className="text-xs text-violet-300 hover:underline pt-1"
+              onClick={() => {
+                persistProgress();
+                onBack();
+              }}
+              className="text-xs text-zinc-400 hover:text-white pt-1"
             >
-              Ou escolher outro stream da lista
+              Voltar para os detalhes
             </button>
           </div>
         </div>
