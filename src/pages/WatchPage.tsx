@@ -4,6 +4,7 @@ import { Loader2, AlertCircle } from 'lucide-react';
 import { useAddonStreams, useCorsConfig, useMetaDetail } from '../hooks/useStremioQueries';
 import { VideoPlayer } from '../components/player/VideoPlayer';
 import { resolveTorboxTorrentStream } from '../services/torboxService';
+import { parseStreamMetadata } from '../services/streamParser';
 import type { StremioStream, StremioSubtitle } from '../types/stremio';
 import { useAppStore } from '../store/useAppStore';
 
@@ -23,6 +24,7 @@ export function WatchPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const pushToast = useAppStore((s) => s.pushToast);
+  const history = useAppStore((s) => s.profileData.history);
   const torboxApiKey = useAppStore((s) => s.profileData.settings.torboxApiKey);
   const cors = useCorsConfig();
 
@@ -69,6 +71,28 @@ export function WatchPage() {
       ? `${id}:${seasonNum}:${episodeNum}`
       : id);
 
+  // Look up saved progress in history so resuming works from ANY entry point
+  const savedHistoryItem = useMemo(() => {
+    return history.find((h) => {
+      if (h.id !== id) return false;
+      if (type === 'series') {
+        return (
+          (seasonNum !== undefined &&
+            episodeNum !== undefined &&
+            h.season === seasonNum &&
+            h.episode === episodeNum) ||
+          (h.videoId && h.videoId === targetVideoId)
+        );
+      }
+      return true;
+    });
+  }, [history, id, type, seasonNum, episodeNum, targetVideoId]);
+
+  const resolvedInitialTime =
+    navState.resumeTime ??
+    (savedHistoryItem && !savedHistoryItem.completed ? savedHistoryItem.currentTime : 0) ??
+    0;
+
   const { groups, isLoading: streamsLoading } = useAddonStreams(type, targetVideoId);
 
   const [overrideStream, setOverrideStream] = useState<{
@@ -78,11 +102,22 @@ export function WatchPage() {
   } | null>(null);
 
   const fallbackPlayableStream = useMemo(() => {
-    for (const g of groups) {
-      const found = g.streams.find((s) => Boolean(s.url));
-      if (found) return found;
+    const allDirect = groups.flatMap((g) => g.streams).filter((s) => Boolean(s.url));
+    if (allDirect.length === 0) return undefined;
+
+    const supportsHevc =
+      typeof document !== 'undefined' &&
+      document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '';
+
+    if (!supportsHevc) {
+      const compatible = allDirect.find((s) => {
+        const metaInfo = parseStreamMetadata(s);
+        return metaInfo.codec !== 'HEVC' && metaInfo.hdr !== 'DV';
+      });
+      if (compatible) return compatible;
     }
-    return undefined;
+
+    return allDirect[0];
   }, [groups]);
 
   const activeStreamUrl =
@@ -142,6 +177,16 @@ export function WatchPage() {
     });
   };
 
+  const goToDetailsWithEpisode = () => {
+    navigate(`/details/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, {
+      state: {
+        season: seasonNum,
+        episode: episodeNum,
+        autoFocusStreams: true,
+      },
+    });
+  };
+
   if (!activeStreamUrl && streamsLoading) {
     return (
       <div className="h-screen bg-black flex flex-col items-center justify-center gap-3 text-zinc-300">
@@ -157,14 +202,14 @@ export function WatchPage() {
         <AlertCircle className="w-10 h-10 text-rose-400" />
         <h1 className="text-lg font-bold text-white">Nenhum stream direto encontrado</h1>
         <p className="text-sm text-zinc-400 max-w-md">
-          Não há URL reproduzível para este título ou episódio nos addons ativos.
+          Não há URL reproduzível automática para este título ou episódio nos addons ativos. Escolha uma fonte manualmente nos detalhes.
         </p>
         <button
           type="button"
-          onClick={() => navigate(`/details/${encodeURIComponent(type)}/${encodeURIComponent(id)}`)}
+          onClick={goToDetailsWithEpisode}
           className="px-5 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-semibold"
         >
-          Voltar aos Detalhes
+          Escolher Stream nos Detalhes
         </button>
       </div>
     );
@@ -183,7 +228,7 @@ export function WatchPage() {
       videoId={targetVideoId}
       streamUrl={activeStreamUrl}
       streamName={activeStreamName}
-      initialTime={navState.resumeTime ?? 0}
+      initialTime={resolvedInitialTime}
       embeddedSubtitles={overrideStream?.subtitles ?? navState.embeddedSubtitles}
       subtitleExtra={{
         filename: navState.filename,
@@ -194,9 +239,7 @@ export function WatchPage() {
       hasNextEpisode={Boolean(nextVideo)}
       onNextEpisode={handleNextEpisode}
       onSwitchStream={(s) => void handleSwitchStream(s)}
-      onBack={() =>
-        navigate(`/details/${encodeURIComponent(type)}/${encodeURIComponent(id)}`)
-      }
+      onBack={goToDetailsWithEpisode}
     />
   );
 }

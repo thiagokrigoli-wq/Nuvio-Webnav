@@ -18,21 +18,19 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
   const displayImage = item.background || item.poster || meta?.background || meta?.poster;
 
   const handleResume = () => {
-    if (item.streamUrl) {
-      const watchPath =
-        item.season !== undefined && item.episode !== undefined
-          ? `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}/${item.season}/${item.episode}`
-          : `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}`;
-      navigate(watchPath, {
-        state: {
-          streamUrl: item.streamUrl,
-          streamName: item.streamName,
-          resumeTime: item.currentTime,
-        },
-      });
-    } else {
-      navigate(`/details/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}`);
-    }
+    const watchPath =
+      item.type === 'series' && item.season !== undefined && item.episode !== undefined
+        ? `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}/${item.season}/${item.episode}`
+        : `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}`;
+
+    navigate(watchPath, {
+      state: {
+        streamUrl: item.streamUrl,
+        streamName: item.streamName,
+        videoId: item.videoId,
+        resumeTime: item.currentTime,
+      },
+    });
   };
 
   const remainingMin =

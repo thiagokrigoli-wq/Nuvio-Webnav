@@ -100,6 +100,9 @@ export function VideoPlayer({
   const hideControlsTimer = useRef<number | null>(null);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
+  const hasAppliedInitialSeekRef = useRef(false);
+  const initialTimeRef = useRef(initialTime);
+  initialTimeRef.current = initialTime;
 
   const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -203,6 +206,7 @@ export function VideoPlayer({
 
     setMediaError(null);
     setNoVideoTrackWarning(false);
+    hasAppliedInitialSeekRef.current = false;
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
@@ -212,17 +216,31 @@ export function VideoPlayer({
     const effectiveUrl =
       useProxyForStream && cors.enabled ? applyCorsProxy(streamUrl, cors) : streamUrl;
 
-    const onLoadedMeta = () => {
-      if (initialTime > 5 && Number.isFinite(video.duration) && initialTime < video.duration - 10) {
-        video.currentTime = initialTime;
+    const tryApplyInitialSeek = () => {
+      const target = initialTimeRef.current;
+      if (hasAppliedInitialSeekRef.current || target <= 2) return;
+      if (Number.isFinite(video.duration) && target < video.duration - 5) {
+        video.currentTime = target;
+        if (Math.abs(video.currentTime - target) < 2) {
+          hasAppliedInitialSeekRef.current = true;
+        }
       }
+    };
+
+    const onLoadedMeta = () => {
+      tryApplyInitialSeek();
       video.playbackRate = playbackRate;
       void video.play().catch(() => {
         // Autoplay blocked by browser policy until user clicks play
       });
     };
 
-    video.addEventListener('loadedmetadata', onLoadedMeta, { once: true });
+    const onCanPlay = () => {
+      tryApplyInitialSeek();
+    };
+
+    video.addEventListener('loadedmetadata', onLoadedMeta);
+    video.addEventListener('canplay', onCanPlay);
 
     if (isHls && Hls.isSupported()) {
       const hls = new Hls({
@@ -250,6 +268,7 @@ export function VideoPlayer({
 
     return () => {
       video.removeEventListener('loadedmetadata', onLoadedMeta);
+      video.removeEventListener('canplay', onCanPlay);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;

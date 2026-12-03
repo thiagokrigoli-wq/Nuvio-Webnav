@@ -24,10 +24,17 @@ export function HomePage() {
     Boolean(primaryCatalog),
   );
 
-  const continueWatching = useMemo(
-    () => history.filter((h) => !h.completed && h.progress > 1),
-    [history],
-  );
+  const continueWatching = useMemo(() => {
+    const seenIds = new Set<string>();
+    const list = [];
+    for (const h of history) {
+      if (h.completed || h.progress <= 1) continue;
+      if (seenIds.has(h.id)) continue;
+      seenIds.add(h.id);
+      list.push(h);
+    }
+    return list;
+  }, [history]);
 
   if (catalogs.length === 0) {
     return (

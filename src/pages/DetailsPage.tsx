@@ -31,6 +31,7 @@ export function DetailsPage() {
   const streamsSectionRef = useRef<HTMLDivElement>(null);
 
   const library = useAppStore((s) => s.profileData.library);
+  const history = useAppStore((s) => s.profileData.history);
   const watchedEpisodes = useAppStore((s) => s.profileData.watchedEpisodes);
   const settings = useAppStore((s) => s.profileData.settings);
   const toggleLibraryItem = useAppStore((s) => s.toggleLibraryItem);
@@ -52,16 +53,45 @@ export function DetailsPage() {
     return Array.from(set).sort((a, b) => a - b);
   }, [meta?.videos]);
 
-  const [selectedSeason, setSelectedSeason] = useState<number>(1);
+  const navState = (location.state as {
+    autoFocusStreams?: boolean;
+    season?: number;
+    episode?: number;
+  } | null) ?? {};
+
+  const latestTitleHistory = useMemo(
+    () => history.find((h) => h.id === id),
+    [history, id],
+  );
+
+  const [selectedSeason, setSelectedSeason] = useState<number>(
+    navState.season ?? latestTitleHistory?.season ?? 1,
+  );
   const [selectedVideo, setSelectedVideo] = useState<StremioVideo | null>(null);
   const [addonFilter, setAddonFilter] = useState<string>('all');
+  const didInitEpisodeRef = useRef(false);
 
   useEffect(() => {
-    if (seasons.length > 0 && !seasons.includes(selectedSeason)) {
+    didInitEpisodeRef.current = false;
+    setSelectedVideo(null);
+  }, [id]);
+
+  useEffect(() => {
+    if (seasons.length === 0) return;
+    const preferredSeason = navState.season ?? latestTitleHistory?.season;
+    if (
+      !didInitEpisodeRef.current &&
+      preferredSeason !== undefined &&
+      seasons.includes(preferredSeason)
+    ) {
+      setSelectedSeason(preferredSeason);
+      return;
+    }
+    if (!seasons.includes(selectedSeason)) {
       const preferred = seasons.includes(1) ? 1 : seasons[0];
       setSelectedSeason(preferred);
     }
-  }, [seasons, selectedSeason]);
+  }, [seasons, selectedSeason, navState.season, latestTitleHistory?.season]);
 
   const episodesInSeason = useMemo(() => {
     if (!meta?.videos) return [];
@@ -71,10 +101,29 @@ export function DetailsPage() {
   }, [meta?.videos, selectedSeason]);
 
   useEffect(() => {
-    if (type === 'series' && episodesInSeason.length > 0 && !selectedVideo) {
+    if (type !== 'series' || episodesInSeason.length === 0) return;
+
+    if (!didInitEpisodeRef.current) {
+      const preferredEp = navState.episode ?? latestTitleHistory?.episode;
+      if (preferredEp !== undefined) {
+        const match = episodesInSeason.find(
+          (v) => (v.episode ?? v.number) === preferredEp,
+        );
+        if (match) {
+          setSelectedVideo(match);
+          didInitEpisodeRef.current = true;
+          return;
+        }
+      }
+      setSelectedVideo(episodesInSeason[0]);
+      didInitEpisodeRef.current = true;
+      return;
+    }
+
+    if (!selectedVideo) {
       setSelectedVideo(episodesInSeason[0]);
     }
-  }, [type, episodesInSeason, selectedVideo]);
+  }, [type, episodesInSeason, selectedVideo, navState.episode, latestTitleHistory?.episode]);
 
   const streamTargetId = useMemo(() => {
     if (type === 'series') {
@@ -143,7 +192,29 @@ export function DetailsPage() {
     pushToast(added ? 'Adicionado à Biblioteca!' : 'Removido da Biblioteca.', 'info');
   };
 
+  const getResumeTimeForCurrentTarget = () => {
+    const epSeason = type === 'series' ? (selectedVideo?.season ?? selectedSeason) : undefined;
+    const epNum =
+      type === 'series' ? (selectedVideo?.episode ?? selectedVideo?.number ?? 1) : undefined;
+
+    const match = history.find((h) => {
+      if (h.id !== id) return false;
+      if (type === 'series') {
+        return (
+          (h.season === epSeason && h.episode === epNum) ||
+          (h.videoId && h.videoId === streamTargetId)
+        );
+      }
+      return true;
+    });
+
+    if (!match || match.completed || match.currentTime <= 2) return 0;
+    return match.currentTime;
+  };
+
   const handlePlayStream = async (stream: StremioStream) => {
+    const resumeTime = getResumeTimeForCurrentTarget();
+
     if (stream.externalUrl && !stream.url) {
       window.open(stream.externalUrl, '_blank', 'noopener,noreferrer');
       return;
@@ -177,6 +248,7 @@ export function DetailsPage() {
               streamUrl: resolved.url,
               streamName: stream.name || stream.description || stream.title || 'TorBox',
               videoId: streamTargetId,
+              resumeTime,
               filename: resolved.filename ?? stream.behaviorHints?.filename,
               videoSize: resolved.videoSize ?? stream.behaviorHints?.videoSize,
               videoHash: stream.behaviorHints?.videoHash,
@@ -208,6 +280,7 @@ export function DetailsPage() {
               streamUrl: localHttpUrl,
               streamName: stream.name || stream.description || stream.title || 'Torrent Local',
               videoId: streamTargetId,
+              resumeTime,
               filename: stream.behaviorHints?.filename,
               videoSize: stream.behaviorHints?.videoSize,
               videoHash: stream.behaviorHints?.videoHash,
@@ -242,6 +315,7 @@ export function DetailsPage() {
         streamUrl: stream.url,
         streamName: stream.name || stream.description || stream.title || 'Stream',
         videoId: streamTargetId,
+        resumeTime,
         filename: stream.behaviorHints?.filename,
         videoSize: stream.behaviorHints?.videoSize,
         videoHash: stream.behaviorHints?.videoHash,
@@ -368,12 +442,44 @@ export function DetailsPage() {
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
+              {latestTitleHistory && !latestTitleHistory.completed && latestTitleHistory.currentTime > 2 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const watchPath =
+                      type === 'series' &&
+                      latestTitleHistory.season !== undefined &&
+                      latestTitleHistory.episode !== undefined
+                        ? `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${latestTitleHistory.season}/${latestTitleHistory.episode}`
+                        : `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
+                    navigate(watchPath, {
+                      state: {
+                        streamUrl: latestTitleHistory.streamUrl,
+                        streamName: latestTitleHistory.streamName,
+                        videoId: latestTitleHistory.videoId,
+                        resumeTime: latestTitleHistory.currentTime,
+                      },
+                    });
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-black font-bold text-sm hover:bg-zinc-200 transition-colors"
+                >
+                  <Play className="w-4 h-4 fill-black" />
+                  {type === 'series' && latestTitleHistory.season !== undefined
+                    ? `Continuar T${latestTitleHistory.season}•E${latestTitleHistory.episode}`
+                    : 'Continuar Assistindo'}
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 onClick={() => streamsSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-black font-bold text-sm hover:bg-zinc-200 transition-colors"
+                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-colors ${
+                  latestTitleHistory && !latestTitleHistory.completed && latestTitleHistory.currentTime > 2
+                    ? 'nv-glass text-white hover:bg-white/15'
+                    : 'bg-white text-black hover:bg-zinc-200'
+                }`}
               >
-                <Play className="w-4 h-4 fill-black" />
+                <Play className={`w-4 h-4 ${latestTitleHistory && !latestTitleHistory.completed && latestTitleHistory.currentTime > 2 ? '' : 'fill-black'}`} />
                 Ver Streams
               </button>
 
@@ -460,6 +566,11 @@ export function DetailsPage() {
                   watchedEpisodes[`${id}:${ep.id}`] ||
                     watchedEpisodes[`${id}:s${epSeason}e${epNum}`],
                 );
+                const epProgress = history.find(
+                  (h) =>
+                    h.id === id &&
+                    ((h.season === epSeason && h.episode === epNum) || h.videoId === ep.id),
+                );
 
                 return (
                   <div
@@ -495,6 +606,14 @@ export function DetailsPage() {
                         <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-bold text-white">
                           E{epNum}
                         </span>
+                        {epProgress && !epProgress.completed && epProgress.progress > 1 && (
+                          <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
+                            <div
+                              className="h-full bg-gradient-to-r from-violet-500 to-cyan-400"
+                              style={{ width: `${Math.min(100, epProgress.progress)}%` }}
+                            />
+                          </div>
+                        )}
                       </div>
 
                       <div className="min-w-0 flex-1 space-y-1">

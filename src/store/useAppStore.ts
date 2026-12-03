@@ -747,7 +747,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       updatedAt: Date.now(),
     };
 
-    const filtered = state.profileData.history.filter((h) => h.id !== item.id);
+    const filtered = state.profileData.history.filter((h) => {
+      if (h.id !== item.id) return true;
+      if (item.type === 'series' && item.season !== undefined && item.episode !== undefined) {
+        return !(h.season === item.season && h.episode === item.episode);
+      }
+      return false;
+    });
     const nextHistory = [entry, ...filtered].slice(0, 100);
 
     let nextWatched = state.profileData.watchedEpisodes;
