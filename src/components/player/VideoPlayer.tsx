@@ -1,0 +1,980 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import {
+  ArrowLeft,
+  Copy,
+  ExternalLink,
+  Maximize,
+  Minimize,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RotateCcw,
+  RotateCw,
+  SkipForward,
+  Subtitles,
+  Volume2,
+  VolumeX,
+  Layers,
+  AlertTriangle,
+  Gauge,
+} from 'lucide-react';
+import type { StremioStream, StremioSubtitle } from '../../types/stremio';
+import type { InstalledAddon } from '../../types/app';
+import { useAppStore } from '../../store/useAppStore';
+import { useAddonSubtitles, useCorsConfig } from '../../hooks/useStremioQueries';
+import {
+  createVttBlobUrl,
+  fetchAndParseSubtitle,
+  parseSubtitleText,
+  type SubtitleCue,
+} from '../../services/subtitleService';
+import { applyCorsProxy } from '../../services/stremioClient';
+import { buildExternalPlayerUrls } from '../../services/streamParser';
+import { SubtitleOverlay } from './SubtitleOverlay';
+import { SubtitleMenu, type ActiveSubtitleOption } from './SubtitleMenu';
+import { StreamSwitcher } from './StreamSwitcher';
+
+interface VideoPlayerProps {
+  metaId: string;
+  type: string;
+  title: string;
+  poster?: string;
+  background?: string;
+  season?: number;
+  episode?: number;
+  episodeTitle?: string;
+  videoId?: string;
+  streamUrl: string;
+  streamName?: string;
+  initialTime?: number;
+  embeddedSubtitles?: StremioSubtitle[];
+  subtitleExtra?: { videoHash?: string; videoSize?: number; filename?: string };
+  streamGroups: Array<{
+    addon: InstalledAddon;
+    streams: StremioStream[];
+    isLoading: boolean;
+  }>;
+  hasNextEpisode: boolean;
+  onNextEpisode?: () => void;
+  onSwitchStream: (stream: StremioStream) => void;
+  onBack: () => void;
+}
+
+function formatClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function VideoPlayer({
+  metaId,
+  type,
+  title,
+  poster,
+  background,
+  season,
+  episode,
+  episodeTitle,
+  videoId,
+  streamUrl,
+  streamName,
+  initialTime = 0,
+  embeddedSubtitles,
+  subtitleExtra,
+  streamGroups,
+  hasNextEpisode,
+  onNextEpisode,
+  onSwitchStream,
+  onBack,
+}: VideoPlayerProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const hideControlsTimer = useRef<number | null>(null);
+  const currentTimeRef = useRef(0);
+  const durationRef = useRef(0);
+
+  const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const settings = useAppStore((s) => s.profileData.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const cors = useCorsConfig();
+
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(initialTime);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(settings.defaultPlaybackRate || 1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [useProxyForStream, setUseProxyForStream] = useState(false);
+  const [noVideoTrackWarning, setNoVideoTrackWarning] = useState(false);
+
+  const [showSubMenu, setShowSubMenu] = useState(false);
+  const [showStreamSwitcher, setShowStreamSwitcher] = useState(false);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+
+  // Subtitles state
+  const { subtitles: addonSubs, isLoading: loadingSubs } = useAddonSubtitles(
+    type,
+    videoId || metaId,
+    subtitleExtra,
+  );
+
+  const mergedAddonSubtitles = [
+    ...(embeddedSubtitles ?? []).map((s, idx) => ({
+      ...s,
+      id: s.id || `embedded-${idx}`,
+      addonId: 'stream',
+      addonName: 'Stream',
+    })),
+    ...addonSubs,
+  ];
+
+  const [localSubtitles, setLocalSubtitles] = useState<
+    Array<ActiveSubtitleOption & { cues: SubtitleCue[]; vttBlobUrl: string }>
+  >([]);
+  const [selectedSubId, setSelectedSubId] = useState<string | null>(null);
+  const [activeCues, setActiveCues] = useState<SubtitleCue[]>([]);
+  const [activeVttUrl, setActiveVttUrl] = useState<string | null>(null);
+  const [loadingActiveSub, setLoadingActiveSub] = useState(false);
+
+  const persistProgress = useCallback(() => {
+    const t = currentTimeRef.current;
+    const d = durationRef.current;
+    if (!metaId || d <= 0) return;
+    void upsertWatchHistory({
+      id: metaId,
+      type,
+      name: title,
+      poster,
+      background,
+      season,
+      episode,
+      episodeTitle,
+      videoId,
+      streamUrl,
+      streamName,
+      currentTime: t,
+      duration: d,
+    });
+  }, [
+    metaId,
+    type,
+    title,
+    poster,
+    background,
+    season,
+    episode,
+    episodeTitle,
+    videoId,
+    streamUrl,
+    streamName,
+    upsertWatchHistory,
+  ]);
+
+  // Auto-hide controls
+  const pokeControls = useCallback(() => {
+    setControlsVisible(true);
+    if (hideControlsTimer.current) {
+      window.clearTimeout(hideControlsTimer.current);
+    }
+    hideControlsTimer.current = window.setTimeout(() => {
+      if (!showSubMenu && !showStreamSwitcher && !showSpeedMenu) {
+        setControlsVisible(false);
+      }
+    }, 3400);
+  }, [showSubMenu, showStreamSwitcher, showSpeedMenu]);
+
+  // Attach HLS.js or direct HTML5 stream
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !streamUrl) return;
+
+    setMediaError(null);
+    setNoVideoTrackWarning(false);
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    const isHls = /\.m3u8(\?|$)/i.test(streamUrl) || /m3u8/i.test(streamUrl);
+    const effectiveUrl =
+      useProxyForStream && cors.enabled ? applyCorsProxy(streamUrl, cors) : streamUrl;
+
+    const onLoadedMeta = () => {
+      if (initialTime > 5 && Number.isFinite(video.duration) && initialTime < video.duration - 10) {
+        video.currentTime = initialTime;
+      }
+      video.playbackRate = playbackRate;
+      void video.play().catch(() => {
+        // Autoplay blocked by browser policy until user clicks play
+      });
+    };
+
+    video.addEventListener('loadedmetadata', onLoadedMeta, { once: true });
+
+    if (isHls && Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+      });
+      hlsRef.current = hls;
+      hls.loadSource(effectiveUrl);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal) {
+          if (!useProxyForStream && cors.enabled && cors.proxyUrl.trim()) {
+            setUseProxyForStream(true);
+            return;
+          }
+          setMediaError(
+            'Não foi possível carregar este stream HLS no navegador (bloqueio de CORS ou link expirado).',
+          );
+        }
+      });
+    } else {
+      video.src = effectiveUrl;
+      video.load();
+    }
+
+    return () => {
+      video.removeEventListener('loadedmetadata', onLoadedMeta);
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      persistProgress();
+    };
+  }, [streamUrl, useProxyForStream]);
+
+  // Save watch progress every 10 seconds
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (playing) {
+        persistProgress();
+      }
+    }, 10_000);
+    return () => window.clearInterval(interval);
+  }, [playing, persistProgress]);
+
+  // Keyboard shortcuts inside player
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const video = videoRef.current;
+      if (!video) return;
+      if (e.key === ' ' || e.key === 'k') {
+        e.preventDefault();
+        if (video.paused) void video.play();
+        else video.pause();
+        pokeControls();
+      } else if (e.key === 'ArrowRight' || e.key === 'l') {
+        e.preventDefault();
+        video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+        pokeControls();
+      } else if (e.key === 'ArrowLeft' || e.key === 'j') {
+        e.preventDefault();
+        video.currentTime = Math.max(0, video.currentTime - 10);
+        pokeControls();
+      } else if (e.key === 'f') {
+        e.preventDefault();
+        void toggleFullscreen();
+      } else if (e.key === 'm') {
+        e.preventDefault();
+        video.muted = !video.muted;
+        setMuted(video.muted);
+      } else if (e.key === 'Escape') {
+        if (showSubMenu || showStreamSwitcher || showSpeedMenu) {
+          setShowSubMenu(false);
+          setShowStreamSwitcher(false);
+          setShowSpeedMenu(false);
+        } else if (!document.fullscreenElement) {
+          persistProgress();
+          onBack();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onBack, persistProgress, pokeControls, showSpeedMenu, showStreamSwitcher, showSubMenu]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) void video.play();
+    else video.pause();
+    pokeControls();
+  };
+
+  const skipBy = (delta: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+    pokeControls();
+  };
+
+  const toggleFullscreen = async () => {
+    const el = containerRef.current;
+    const video = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    if (!el) return;
+
+    if (!document.fullscreenElement) {
+      if (typeof el.requestFullscreen === 'function') {
+        try {
+          await el.requestFullscreen();
+          return;
+        } catch {
+          // Fall back to iOS Safari native video fullscreen below
+        }
+      }
+      video?.webkitEnterFullscreen?.();
+    } else if (typeof document.exitFullscreen === 'function') {
+      await document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  const togglePiP = async () => {
+    const video = videoRef.current;
+    if (!video || !document.pictureInPictureEnabled) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else {
+        await video.requestPictureInPicture();
+      }
+    } catch {
+      pushToast('Picture-in-Picture não disponível neste vídeo.', 'error');
+    }
+  };
+
+  const handleSelectSubtitle = async (option: ActiveSubtitleOption | null) => {
+    if (!option) {
+      setSelectedSubId(null);
+      setActiveCues([]);
+      setActiveVttUrl(null);
+      return;
+    }
+
+    if (option.isLocal) {
+      const local = localSubtitles.find((l) => l.id === option.id);
+      if (local) {
+        setSelectedSubId(local.id);
+        setActiveCues(local.cues);
+        setActiveVttUrl(local.vttBlobUrl);
+      }
+      return;
+    }
+
+    if (!option.url) return;
+    setSelectedSubId(option.id);
+    setLoadingActiveSub(true);
+    try {
+      const { cues, vttBlobUrl } = await fetchAndParseSubtitle(option.url, cors);
+      setActiveCues(cues);
+      setActiveVttUrl(vttBlobUrl);
+      pushToast(`Legenda carregada (${cues.length} falas).`, 'success');
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : 'Erro ao carregar legenda.',
+        'error',
+      );
+      setSelectedSubId(null);
+      setActiveCues([]);
+      setActiveVttUrl(null);
+    } finally {
+      setLoadingActiveSub(false);
+    }
+  };
+
+  const handleUploadLocalSubtitle = async (file: File) => {
+    try {
+      const text = await file.text();
+      const { cues, vttContent } = parseSubtitleText(text);
+      const vttBlobUrl = createVttBlobUrl(vttContent);
+      const id = `local-${Date.now()}`;
+      const newSub = {
+        id,
+        label: file.name,
+        lang: 'local',
+        isLocal: true,
+        cues,
+        vttBlobUrl,
+      };
+      setLocalSubtitles((prev) => [newSub, ...prev]);
+      setSelectedSubId(id);
+      setActiveCues(cues);
+      setActiveVttUrl(vttBlobUrl);
+      pushToast(`Legenda local "${file.name}" carregada!`, 'success');
+    } catch {
+      pushToast('Falha ao ler arquivo de legenda.', 'error');
+    }
+  };
+
+  const handleCopyStream = async () => {
+    try {
+      await navigator.clipboard.writeText(streamUrl);
+      pushToast('Link do stream copiado!', 'success');
+    } catch {
+      pushToast('Não foi possível copiar o link.', 'error');
+    }
+  };
+
+  const openExternal = (target: 'vlc' | 'infuse') => {
+    const urls = buildExternalPlayerUrls(streamUrl);
+    window.location.href = urls[target];
+  };
+
+  const showNextEpisodeOverlay =
+    hasNextEpisode &&
+    onNextEpisode &&
+    duration > 60 &&
+    duration - currentTime <= 30 &&
+    duration - currentTime > 0;
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={pokeControls}
+      onClick={() => {
+        setShowSubMenu(false);
+        setShowStreamSwitcher(false);
+        setShowSpeedMenu(false);
+        pokeControls();
+      }}
+      className="relative w-full h-screen bg-black select-none overflow-hidden flex items-center justify-center"
+    >
+      <video
+        ref={videoRef}
+        playsInline
+        onClick={(e) => {
+          e.stopPropagation();
+          togglePlay();
+        }}
+        onPlay={() => setPlaying(true)}
+        onPause={() => {
+          setPlaying(false);
+          persistProgress();
+        }}
+        onTimeUpdate={() => {
+          const v = videoRef.current;
+          if (!v) return;
+          currentTimeRef.current = v.currentTime;
+          setCurrentTime(v.currentTime);
+          if (v.buffered.length > 0) {
+            setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+          }
+          if (v.readyState >= 2 && v.currentTime > 1.2 && v.videoWidth === 0) {
+            setNoVideoTrackWarning(true);
+          } else if (v.videoWidth > 0 && noVideoTrackWarning) {
+            setNoVideoTrackWarning(false);
+          }
+        }}
+        onDurationChange={() => {
+          const v = videoRef.current;
+          if (!v) return;
+          durationRef.current = v.duration;
+          setDuration(v.duration);
+        }}
+        onEnded={() => {
+          persistProgress();
+          if (hasNextEpisode && onNextEpisode && settings.autoPlayNextEpisode) {
+            onNextEpisode();
+          }
+        }}
+        onError={() => {
+          const errCode = videoRef.current?.error?.code;
+          const isMixedContent =
+            window.location.protocol === 'https:' && streamUrl.startsWith('http://');
+
+          if (isMixedContent) {
+            setMediaError(
+              'O navegador bloqueou este stream HTTP dentro de uma página HTTPS (Mixed Content). Ative um CORS Proxy HTTPS nas Configurações ou use um player externo.',
+            );
+          } else if (errCode === 3 || errCode === 4) {
+            setMediaError(
+              'O navegador não conseguiu decodificar este formato/codec (ex.: MKV com áudio DTS/AC3 ou stream indisponível). Tente outro stream ou abra em um player externo.',
+            );
+          } else {
+            setMediaError(
+              'Erro de rede ao carregar o stream no navegador. Verifique a URL ou use um player externo abaixo.',
+            );
+          }
+        }}
+        className="w-full h-full object-contain"
+      >
+        {activeVttUrl && (
+          <track
+            kind="subtitles"
+            src={activeVttUrl}
+            label="Legenda"
+            default={false}
+          />
+        )}
+      </video>
+
+      {/* Custom Synchronized Subtitle Overlay */}
+      <SubtitleOverlay
+        cues={activeCues}
+        currentTime={currentTime}
+        settings={settings.subtitleSettings}
+        controlsVisible={controlsVisible}
+      />
+
+      {/* Video Codec Unsupported Warning (Audio working, Video black) */}
+      {!mediaError && noVideoTrackWarning && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-30 flex items-center justify-center p-6 pointer-events-none"
+        >
+          <div className="pointer-events-auto max-w-lg w-full nv-glass rounded-2xl p-6 space-y-4 text-center shadow-2xl border border-amber-500/30">
+            <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto" />
+            <h2 className="font-display text-lg font-bold text-white">
+              Sem imagem — apenas áudio decodificado
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+              Este stream está tocando o áudio, mas o navegador não conseguiu decodificar a faixa de vídeo (muito comum em arquivos <strong>HEVC / x265</strong>, <strong>Dolby Vision</strong> ou certos <strong>MKV</strong>). Escolha uma fonte <strong>H.264 / x264</strong> ou abra no VLC.
+            </p>
+            {(() => {
+              const v = videoRef.current;
+              if (!v) return null;
+              const checks = [
+                { label: 'H.264', ok: v.canPlayType('video/mp4; codecs="avc1.42E01E"') !== '' },
+                { label: 'HEVC', ok: v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '' },
+                { label: 'VP9', ok: v.canPlayType('video/webm; codecs="vp9"') !== '' },
+                { label: 'AV1', ok: v.canPlayType('video/mp4; codecs="av01.0.04M.08"') !== '' },
+              ];
+              return (
+                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+                  {checks.map((c) => (
+                    <span
+                      key={c.label}
+                      className={`px-2 py-0.5 rounded-md border ${
+                        c.ok
+                          ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                          : 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                      }`}
+                    >
+                      {c.label}: {c.ok ? 'OK' : 'Não suportado'}
+                    </span>
+                  ))}
+                </div>
+              );
+            })()}
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowStreamSwitcher(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-semibold"
+              >
+                <Layers className="w-4 h-4" /> Trocar Stream
+              </button>
+              <button
+                type="button"
+                onClick={() => openExternal('vlc')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs sm:text-sm font-bold"
+              >
+                <ExternalLink className="w-4 h-4" /> Abrir no VLC
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyStream()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-xs sm:text-sm font-medium"
+              >
+                <Copy className="w-4 h-4" /> Copiar Link
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNoVideoTrackWarning(false)}
+              className="text-xs text-zinc-400 hover:text-zinc-200"
+            >
+              Ocultar aviso
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Media Error / Codec Fallback Overlay */}
+      {mediaError && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-30 bg-black/85 backdrop-blur-md flex items-center justify-center p-6"
+        >
+          <div className="max-w-lg w-full nv-surface rounded-2xl p-6 space-y-4 text-center">
+            <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto" />
+            <h2 className="font-display text-lg font-bold text-white">
+              Reprodução direta indisponível
+            </h2>
+            <p className="text-sm text-zinc-300 leading-relaxed">{mediaError}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+              {cors.enabled && cors.proxyUrl.trim() && !useProxyForStream && (
+                <button
+                  type="button"
+                  onClick={() => setUseProxyForStream(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black text-sm font-bold"
+                >
+                  Tentar via CORS Proxy
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleCopyStream()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-sm font-medium text-white"
+              >
+                <Copy className="w-4 h-4" /> Copiar Link do Stream
+              </button>
+              <button
+                type="button"
+                onClick={() => openExternal('vlc')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-sm font-bold"
+              >
+                <ExternalLink className="w-4 h-4" /> Abrir no VLC
+              </button>
+              <button
+                type="button"
+                onClick={() => openExternal('infuse')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold"
+              >
+                <ExternalLink className="w-4 h-4" /> Abrir no Infuse
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowStreamSwitcher(true)}
+              className="text-xs text-violet-300 hover:underline pt-1"
+            >
+              Ou escolher outro stream da lista
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Next Episode Button (Last 30s) */}
+      {showNextEpisodeOverlay && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            persistProgress();
+            onNextEpisode();
+          }}
+          className="absolute bottom-24 right-6 z-30 inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white text-black font-bold text-sm shadow-2xl hover:bg-zinc-200 transition-transform hover:scale-105"
+        >
+          <SkipForward className="w-4 h-4 fill-black" />
+          Próximo Episódio ({Math.max(1, Math.ceil(duration - currentTime))}s)
+        </button>
+      )}
+
+      {/* Top Gradient & Header */}
+      <div
+        className={`absolute top-0 left-0 right-0 z-20 p-4 sm:p-6 bg-gradient-to-b from-black/85 via-black/40 to-transparent transition-opacity duration-300 flex items-center justify-between gap-4 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              persistProgress();
+              onBack();
+            }}
+            className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0"
+            aria-label="Voltar"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-base font-bold text-white truncate">{title}</h1>
+            <p className="text-xs text-zinc-300 truncate">
+              {season !== undefined && episode !== undefined
+                ? `T${season} • E${episode}${episodeTitle ? ` — ${episodeTitle}` : ''}`
+                : streamName || 'Reproduzindo'}
+            </p>
+          </div>
+        </div>
+
+        {/* Discrete External Fallback Actions */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleCopyStream();
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-100"
+            title="Copiar Link do Stream"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Copiar Link</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openExternal('vlc');
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-100"
+            title="Abrir em Player Externo (VLC)"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">VLC</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openExternal('infuse');
+            }}
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-100"
+            title="Abrir no Infuse"
+          >
+            Infuse
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom Controls */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute bottom-0 left-0 right-0 z-20 px-4 sm:px-6 pb-4 pt-12 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-300 space-y-3 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        {/* Seek Bar */}
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-mono text-zinc-200 w-14 text-right">
+            {formatClock(currentTime)}
+          </span>
+          <div className="relative flex-1 h-2 group flex items-center">
+            <div className="absolute inset-0 rounded-full bg-white/20 overflow-hidden">
+              <div
+                className="h-full bg-white/25"
+                style={{ width: duration > 0 ? `${(bufferedEnd / duration) * 100}%` : '0%' }}
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={duration || 100}
+              step={0.5}
+              value={currentTime}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                if (videoRef.current) videoRef.current.currentTime = next;
+                setCurrentTime(next);
+              }}
+              className="relative z-10 w-full accent-violet-500 cursor-pointer h-1.5"
+            />
+          </div>
+          <span className="text-xs font-mono text-zinc-400 w-14">
+            {formatClock(duration)}
+          </span>
+        </div>
+
+        {/* Action Row */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="p-2.5 rounded-xl bg-white text-black hover:bg-zinc-200 transition-colors"
+              aria-label={playing ? 'Pausar' : 'Reproduzir'}
+            >
+              {playing ? <Pause className="w-5 h-5 fill-black" /> : <Play className="w-5 h-5 fill-black ml-0.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => skipBy(-10)}
+              className="p-2 rounded-xl text-white hover:bg-white/10 transition-colors flex items-center gap-1 text-xs"
+              title="Voltar 10s"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span className="hidden sm:inline">10s</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => skipBy(10)}
+              className="p-2 rounded-xl text-white hover:bg-white/10 transition-colors flex items-center gap-1 text-xs"
+              title="Avançar 10s"
+            >
+              <RotateCw className="w-4 h-4" />
+              <span className="hidden sm:inline">10s</span>
+            </button>
+
+            {/* Volume */}
+            <div className="hidden sm:flex items-center gap-2 ml-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!videoRef.current) return;
+                  videoRef.current.muted = !muted;
+                  setMuted(!muted);
+                }}
+                className="p-2 rounded-xl text-white hover:bg-white/10"
+              >
+                {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted ? 0 : volume}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setVolume(val);
+                  if (videoRef.current) {
+                    videoRef.current.volume = val;
+                    videoRef.current.muted = val === 0;
+                    setMuted(val === 0);
+                  }
+                }}
+                className="w-20 accent-white cursor-pointer"
+              />
+            </div>
+          </div>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-1.5 relative">
+            {/* Playback Speed */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSpeedMenu((v) => !v);
+                  setShowSubMenu(false);
+                  setShowStreamSwitcher(false);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold text-white hover:bg-white/10"
+                title="Velocidade de reprodução"
+              >
+                <Gauge className="w-4 h-4" />
+                <span>{playbackRate}x</span>
+              </button>
+              {showSpeedMenu && (
+                <div className="absolute bottom-12 right-0 nv-glass rounded-xl p-1.5 space-y-0.5 min-w-[90px]">
+                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => {
+                        setPlaybackRate(rate);
+                        if (videoRef.current) videoRef.current.playbackRate = rate;
+                        void updateSettings({ defaultPlaybackRate: rate });
+                        setShowSpeedMenu(false);
+                      }}
+                      className={`w-full px-3 py-1.5 rounded-lg text-xs text-left ${
+                        playbackRate === rate ? 'bg-violet-600 text-white' : 'text-zinc-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {rate}x
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Stream Switcher */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowStreamSwitcher((v) => !v);
+                setShowSubMenu(false);
+                setShowSpeedMenu(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                showStreamSwitcher ? 'bg-violet-600 text-white' : 'text-white hover:bg-white/10'
+              }`}
+              title="Trocar Stream"
+            >
+              <Layers className="w-4 h-4" />
+              <span className="hidden md:inline">Streams</span>
+            </button>
+
+            {/* Subtitles */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowSubMenu((v) => !v);
+                setShowStreamSwitcher(false);
+                setShowSpeedMenu(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                showSubMenu || selectedSubId ? 'bg-violet-600 text-white' : 'text-white hover:bg-white/10'
+              }`}
+              title="Legendas"
+            >
+              <Subtitles className="w-4 h-4" />
+              <span className="hidden md:inline">Legendas</span>
+            </button>
+
+            {/* Picture-in-Picture */}
+            <button
+              type="button"
+              onClick={() => void togglePiP()}
+              className="p-2 rounded-xl text-white hover:bg-white/10"
+              title="Picture-in-Picture"
+              aria-label="Picture-in-Picture"
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+
+            {/* Fullscreen */}
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              className="p-2 rounded-xl text-white hover:bg-white/10"
+              title="Tela Cheia"
+              aria-label="Tela Cheia"
+            >
+              {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Drawers */}
+      <SubtitleMenu
+        open={showSubMenu}
+        onClose={() => setShowSubMenu(false)}
+        addonSubtitles={mergedAddonSubtitles}
+        localSubtitles={localSubtitles}
+        selectedSubtitleId={selectedSubId}
+        loadingSubtitles={loadingSubs}
+        loadingActiveSub={loadingActiveSub}
+        onSelectSubtitle={(opt) => void handleSelectSubtitle(opt)}
+        onUploadLocalFile={(file) => void handleUploadLocalSubtitle(file)}
+      />
+
+      <StreamSwitcher
+        open={showStreamSwitcher}
+        onClose={() => setShowStreamSwitcher(false)}
+        groups={streamGroups}
+        currentStreamUrl={streamUrl}
+        onSelectStream={onSwitchStream}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,186 @@
+import { Play, Copy, ExternalLink, Zap, AlertTriangle, Magnet } from 'lucide-react';
+import type { StremioStream } from '../../types/stremio';
+import {
+  buildExternalPlayerUrls,
+  buildMagnetUrl,
+  parseStreamMetadata,
+} from '../../services/streamParser';
+import { Badge } from '../ui/Toast';
+import { useAppStore } from '../../store/useAppStore';
+
+interface StreamItemProps {
+  stream: StremioStream;
+  addonName: string;
+  torboxCached?: boolean;
+  onPlay: (stream: StremioStream) => void;
+}
+
+export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamItemProps) {
+  const pushToast = useAppStore((s) => s.pushToast);
+  const torrentServerEnabled = useAppStore((s) => s.profileData.settings.torrentServerEnabled);
+  const torboxEnabled = useAppStore((s) => Boolean(s.profileData.settings.torboxApiKey?.trim()));
+  const parsed = parseStreamMetadata(stream);
+  const playableUrl = stream.url ?? stream.externalUrl;
+  const magnetUrl = !playableUrl ? buildMagnetUrl(stream) : null;
+  const canPlayInBrowser = Boolean(
+    stream.url || (stream.infoHash && (torboxEnabled || torrentServerEnabled)),
+  );
+
+  const browserSupportsHevc =
+    typeof document !== 'undefined' &&
+    document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '';
+  const mayLackVideoCodec =
+    canPlayInBrowser &&
+    (parsed.hdr === 'DV' || (parsed.codec === 'HEVC' && !browserSupportsHevc));
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const text = playableUrl || magnetUrl || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast(magnetUrl ? 'Magnet link copiado!' : 'Link do stream copiado!', 'success');
+    } catch {
+      pushToast('Não foi possível copiar o link.', 'error');
+    }
+  };
+
+  const openExternal = (e: React.MouseEvent, target: 'vlc' | 'infuse') => {
+    e.stopPropagation();
+    if (!playableUrl) return;
+    const urls = buildExternalPlayerUrls(playableUrl);
+    window.location.href = urls[target];
+  };
+
+  return (
+    <div className="nv-surface rounded-2xl p-4 hover:border-violet-500/40 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <button
+        type="button"
+        data-nav-item
+        onClick={() => onPlay(stream)}
+        className="nv-focusable flex-1 text-left flex items-start gap-3.5 min-w-0 rounded-xl"
+      >
+        <div
+          className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
+            canPlayInBrowser
+              ? 'bg-violet-600/20 border-violet-500/40 text-violet-300'
+              : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+          }`}
+        >
+          {canPlayInBrowser ? (
+            <Play className="w-5 h-5 fill-current ml-0.5" />
+          ) : (
+            <AlertTriangle className="w-5 h-5" />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-semibold text-white">{parsed.cleanTitle}</span>
+            <span className="text-[11px] text-zinc-500">• {addonName}</span>
+          </div>
+
+          <p className="text-xs text-zinc-400 whitespace-pre-line break-words line-clamp-2">
+            {parsed.cleanDescription}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {parsed.resolution && (
+              <Badge variant={parsed.resolution === '4K' ? 'primary' : 'cyan'}>
+                {parsed.resolution}
+              </Badge>
+            )}
+            {parsed.hdr && <Badge variant="amber">{parsed.hdr}</Badge>}
+            {parsed.isCached && (
+              <Badge variant="emerald">
+                <Zap className="w-3 h-3" />
+                {parsed.debridService || 'Cached'}
+              </Badge>
+            )}
+            {!parsed.isCached && torboxCached && (
+              <Badge variant="emerald">
+                <Zap className="w-3 h-3" />
+                TB+ Cached
+              </Badge>
+            )}
+            {parsed.codec && <Badge>{parsed.codec}</Badge>}
+            {mayLackVideoCodec && (
+              <Badge variant="amber">Codec pode exigir VLC</Badge>
+            )}
+            {parsed.audio && <Badge>{parsed.audio}</Badge>}
+            {parsed.sizeLabel && <Badge>{parsed.sizeLabel}</Badge>}
+            {parsed.seeders !== undefined && <Badge>👤 {parsed.seeders}</Badge>}
+            {parsed.languages.map((lang) => (
+              <Badge key={lang} variant="default">
+                {lang}
+              </Badge>
+            ))}
+            {parsed.isMagnetOrInfoHash && (
+              <Badge variant={torboxEnabled || torrentServerEnabled ? 'emerald' : 'rose'}>
+                {torboxEnabled
+                  ? torboxCached
+                    ? 'Pronto via TorBox (HTTPS)'
+                    : 'Resolver via TorBox'
+                  : torrentServerEnabled
+                    ? 'P2P via Servidor Local'
+                    : 'Torrent P2P (Magnet / TorBox / Debrid)'}
+              </Badge>
+            )}
+          </div>
+        </div>
+      </button>
+
+      {playableUrl ? (
+        <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+          <button
+            type="button"
+            onClick={(e) => void handleCopy(e)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-300"
+            title="Copiar link do stream"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Copiar</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => openExternal(e, 'vlc')}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-300"
+            title="Abrir no VLC"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            VLC
+          </button>
+          <button
+            type="button"
+            onClick={(e) => openExternal(e, 'infuse')}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-300"
+            title="Abrir no Infuse"
+          >
+            Infuse
+          </button>
+        </div>
+      ) : magnetUrl ? (
+        <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+          <button
+            type="button"
+            onClick={(e) => void handleCopy(e)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-300"
+            title="Copiar Magnet Link"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copiar Magnet
+          </button>
+          <a
+            href={magnetUrl}
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/35 text-xs text-violet-200"
+            title="Abrir Magnet no app do sistema"
+          >
+            <Magnet className="w-3.5 h-3.5" />
+            Magnet
+          </a>
+        </div>
+      ) : null}
+    </div>
+  );
+}
