@@ -37,21 +37,39 @@ export function getAddonBaseUrl(transportUrl: string): string {
   try {
     const parsed = new URL(transportUrl);
     parsed.hash = '';
+    parsed.search = '';
     parsed.pathname = parsed.pathname.replace(/\/manifest\.json$/i, '').replace(/\/$/, '');
-    const cleaned = parsed.toString().replace(/\/$/, '');
-    return cleaned;
+    return parsed.toString().replace(/\/$/, '');
   } catch {
     return transportUrl
       .split('#')[0]
-      .replace(/\/manifest\.json(\?.*)?$/i, '')
+      .split('?')[0]
+      .replace(/\/manifest\.json$/i, '')
       .replace(/\/$/, '');
   }
 }
 
+export function buildAddonEndpointUrl(transportUrl: string, endpointPath: string): string {
+  const cleanSuffix = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+  try {
+    const parsed = new URL(transportUrl);
+    parsed.hash = '';
+    const basePath = parsed.pathname.replace(/\/manifest\.json$/i, '').replace(/\/$/, '');
+    parsed.pathname = `${basePath}${cleanSuffix}`;
+    return parsed.toString();
+  } catch {
+    const withoutHash = transportUrl.split('#')[0];
+    const qIdx = withoutHash.indexOf('?');
+    const pathPart = (qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash)
+      .replace(/\/manifest\.json$/i, '')
+      .replace(/\/$/, '');
+    const queryPart = qIdx >= 0 ? withoutHash.slice(qIdx) : '';
+    return `${pathPart}${cleanSuffix}${queryPart}`;
+  }
+}
+
 export function getAddonConfigureUrl(transportUrl: string): string {
-  const base = getAddonBaseUrl(transportUrl);
-  const [pathPart, queryPart] = base.split('?');
-  return queryPart ? `${pathPart}/configure?${queryPart}` : `${pathPart}/configure`;
+  return buildAddonEndpointUrl(transportUrl, '/configure');
 }
 
 export function applyCorsProxy(targetUrl: string, cors?: CorsConfig): string {
@@ -78,24 +96,64 @@ export function applyCorsProxy(targetUrl: string, cors?: CorsConfig): string {
   return `${proxy.replace(/\/$/, '')}/?url=${encodeURIComponent(targetUrl)}`;
 }
 
-async function fetchJson<T>(url: string, cors?: CorsConfig, signal?: AbortSignal): Promise<T> {
+async function fetchJson<T>(
+  url: string,
+  cors?: CorsConfig,
+  signal?: AbortSignal,
+  timeoutMs = 10_000,
+): Promise<T> {
   const finalUrl = applyCorsProxy(url, cors);
-  const response = await fetch(finalUrl, {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json',
-    },
-    signal,
-  });
+  const controller = new AbortController();
+  let timedOut = false;
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} ao acessar ${url}`);
+  const onParentAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', onParentAbort, { once: true });
+    }
   }
-  const text = await response.text();
+
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
   try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new Error(`Resposta JSON inválida ao acessar ${url}`);
+    const response = await fetch(finalUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const err = new Error(`HTTP ${response.status} ao acessar ${url}`) as Error & {
+        status?: number;
+      };
+      err.status = response.status;
+      throw err;
+    }
+    const text = await response.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      const err = new Error(`Resposta JSON inválida ao acessar ${url}`) as Error & {
+        noRetry?: boolean;
+      };
+      err.noRetry = true;
+      throw err;
+    }
+  } catch (err) {
+    if (timedOut && !(err instanceof Error && err.message.startsWith('HTTP '))) {
+      throw new Error(`Tempo limite excedido ao acessar ${url}`);
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -174,20 +232,25 @@ export function buildCatalogUrl(
   catalogId: string,
   extra?: Record<string, string | number | undefined>,
 ): string {
-  const base = getAddonBaseUrl(transportUrl);
   const extraEntries = Object.entries(extra ?? {}).filter(
     ([, val]) => val !== undefined && String(val).trim() !== '',
   );
 
   if (extraEntries.length === 0) {
-    return `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}.json`;
+    return buildAddonEndpointUrl(
+      transportUrl,
+      `/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}.json`,
+    );
   }
 
   const encodedExtra = extraEntries
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join('&');
 
-  return `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}/${encodedExtra}.json`;
+  return buildAddonEndpointUrl(
+    transportUrl,
+    `/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}/${encodedExtra}.json`,
+  );
 }
 
 export async function fetchCatalog(
@@ -209,8 +272,10 @@ export async function fetchMeta(
   cors?: CorsConfig,
   signal?: AbortSignal,
 ): Promise<StremioMetaResponse> {
-  const base = getAddonBaseUrl(addon.transportUrl);
-  const url = `${base}/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
+  const url = buildAddonEndpointUrl(
+    addon.transportUrl,
+    `/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`,
+  );
   return fetchJson<StremioMetaResponse>(url, cors, signal);
 }
 
@@ -221,8 +286,10 @@ export async function fetchStreams(
   cors?: CorsConfig,
   signal?: AbortSignal,
 ): Promise<StremioStreamsResponse> {
-  const base = getAddonBaseUrl(addon.transportUrl);
-  const url = `${base}/stream/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
+  const url = buildAddonEndpointUrl(
+    addon.transportUrl,
+    `/stream/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`,
+  );
   return fetchJson<StremioStreamsResponse>(url, cors, signal);
 }
 
@@ -234,16 +301,19 @@ export async function fetchSubtitles(
   cors?: CorsConfig,
   signal?: AbortSignal,
 ): Promise<StremioSubtitlesResponse> {
-  const base = getAddonBaseUrl(addon.transportUrl);
   const parts: string[] = [];
   if (extra?.videoHash) parts.push(`videoHash=${encodeURIComponent(extra.videoHash)}`);
   if (extra?.videoSize) parts.push(`videoSize=${encodeURIComponent(String(extra.videoSize))}`);
   if (extra?.filename) parts.push(`filename=${encodeURIComponent(extra.filename)}`);
 
-  const url =
+  const endpoint =
     parts.length > 0
-      ? `${base}/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${parts.join('&')}.json`
-      : `${base}/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
+      ? `/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${parts.join('&')}.json`
+      : `/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
 
-  return fetchJson<StremioSubtitlesResponse>(url, cors, signal);
+  return fetchJson<StremioSubtitlesResponse>(
+    buildAddonEndpointUrl(addon.transportUrl, endpoint),
+    cors,
+    signal,
+  );
 }

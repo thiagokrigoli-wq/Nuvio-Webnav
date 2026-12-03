@@ -17,7 +17,14 @@ import { WatchPage } from './pages/WatchPage';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      retry: (failureCount, error) => {
+        if (failureCount >= 1) return false;
+        const err = error as { status?: number; noRetry?: boolean; name?: string } | null;
+        if (!err || err.noRetry || err.name === 'AbortError') return false;
+        if (err.status && err.status >= 400 && err.status < 500) return false;
+        if (error instanceof TypeError) return false;
+        return true;
+      },
       refetchOnWindowFocus: false,
     },
   },

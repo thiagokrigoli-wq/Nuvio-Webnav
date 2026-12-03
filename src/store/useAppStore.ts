@@ -225,7 +225,61 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     initPromise = (async () => {
       const storedSession = loadStoredNuvioSession();
+      const cachedProfiles = await loadAllProfiles();
+      const storedActiveId = getStoredActiveProfileId();
+
       if (storedSession) {
+        const hasCachedCloudProfiles = cachedProfiles.some(
+          (p) => p.cloudProfileIndex !== undefined,
+        );
+
+        if (hasCachedCloudProfiles) {
+          const matchedActive = storedActiveId
+            ? cachedProfiles.find((p) => p.id === storedActiveId)
+            : undefined;
+          const active = matchedActive ?? cachedProfiles[0];
+          const localCached = await loadProfileData(active.id);
+          const shouldAutoEnter = Boolean(matchedActive) && !active.pinEnabled;
+
+          set({
+            initialized: true,
+            nuvioSession: storedSession,
+            profiles: cachedProfiles,
+            activeProfileId: active.id,
+            profileSelectedThisSession: shouldAutoEnter,
+            profileData: localCached,
+          });
+
+          void (async () => {
+            try {
+              const freshSession = await ensureFreshNuvioSession(storedSession);
+              const { data: cloudRows, session: s1 } = await pullCloudProfiles(freshSession);
+              if (Array.isArray(cloudRows) && cloudRows.length > 0) {
+                const mappedProfiles = cloudRows
+                  .sort((a, b) => a.profile_index - b.profile_index)
+                  .map(mapCloudProfileToUserProfile);
+                await saveAllProfiles(mappedProfiles);
+                const latestState = get();
+                if (
+                  latestState.nuvioSession &&
+                  latestState.nuvioSession.user.id === s1.user.id
+                ) {
+                  set({
+                    nuvioSession: s1,
+                    profiles: mappedProfiles,
+                  });
+                }
+              }
+              if (shouldAutoEnter) {
+                await get().syncCurrentProfileFromCloud();
+              }
+            } catch {
+              // Keep cached state if offline or token expired
+            }
+          })();
+          return;
+        }
+
         try {
           const freshSession = await ensureFreshNuvioSession(storedSession);
           const { data: cloudRows, session: s1 } = await pullCloudProfiles(freshSession);
@@ -233,7 +287,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             const mappedProfiles = cloudRows
               .sort((a, b) => a.profile_index - b.profile_index)
               .map(mapCloudProfileToUserProfile);
-            const storedActiveId = getStoredActiveProfileId();
+            await saveAllProfiles(mappedProfiles);
             const matchedActive = storedActiveId
               ? mappedProfiles.find((p) => p.id === storedActiveId)
               : undefined;
@@ -261,21 +315,19 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
-      const profiles = await loadAllProfiles();
-      const storedActiveId = getStoredActiveProfileId();
       const matchedLocal = storedActiveId
-        ? profiles.find((p) => p.id === storedActiveId)
+        ? cachedProfiles.find((p) => p.id === storedActiveId)
         : undefined;
-      const activeProfile = matchedLocal ?? profiles[0];
+      const activeProfile = matchedLocal ?? cachedProfiles[0];
       const data = await loadProfileData(activeProfile.id);
 
       set({
         initialized: true,
         nuvioSession: null,
-        profiles,
+        profiles: cachedProfiles,
         activeProfileId: activeProfile.id,
         profileSelectedThisSession:
-          profiles.length === 1 && Boolean(matchedLocal) && !activeProfile.pinEnabled,
+          cachedProfiles.length === 1 && Boolean(matchedLocal) && !activeProfile.pinEnabled,
         profileData: data,
       });
     })().finally(() => {
@@ -306,6 +358,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ]);
         const { data: retryRows, session: s2 } = await pullCloudProfiles(nextSession);
         const retryMapped = (retryRows ?? []).map(mapCloudProfileToUserProfile);
+        await saveAllProfiles(retryMapped);
         setStoredActiveProfileId(null);
         set({
           nuvioSession: s2,
@@ -317,6 +370,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
+      await saveAllProfiles(mapped);
       setStoredActiveProfileId(null);
       set({
         nuvioSession: nextSession,

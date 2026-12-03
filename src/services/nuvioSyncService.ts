@@ -372,6 +372,16 @@ export async function pullCloudAddons(
         // keep original url if normalization fails
       }
 
+      const cachedLocal = existingLocalAddons?.find(
+        (a) => a.transportUrl === transportUrl || a.transportUrl === row.url,
+      );
+      if (cachedLocal && cachedLocal.id !== cachedLocal.transportUrl) {
+        return {
+          ...cachedLocal,
+          enabled: row.enabled,
+        };
+      }
+
       try {
         const fetched = await fetchManifest(transportUrl, cors);
         return {
@@ -383,9 +393,6 @@ export async function pullCloudAddons(
           isDefault: fetched.manifest.id === CINEMETA_FALLBACK_MANIFEST.id,
         };
       } catch {
-        const cachedLocal = existingLocalAddons?.find(
-          (a) => a.transportUrl === transportUrl || a.transportUrl === row.url,
-        );
         if (cachedLocal) {
           return {
             ...cachedLocal,

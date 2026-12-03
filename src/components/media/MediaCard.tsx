@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Star, Film, Tv } from 'lucide-react';
 import type { StremioMetaPreview } from '../../types/stremio';
@@ -9,6 +10,11 @@ interface MediaCardProps {
 
 export function MediaCard({ item, progress }: MediaCardProps) {
   const navigate = useNavigate();
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [item.poster]);
 
   const handleOpen = () => {
     navigate(`/details/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}`);
@@ -22,11 +28,12 @@ export function MediaCard({ item, progress }: MediaCardProps) {
       className="nv-focusable group relative flex flex-col text-left w-full rounded-2xl overflow-hidden bg-[#121216] border border-white/[0.07] hover:border-violet-500/50 transition-all duration-200 hover:-translate-y-1 shadow-lg hover:shadow-violet-950/30"
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
-        {item.poster ? (
+        {item.poster && !imgFailed ? (
           <img
             src={item.poster}
             alt={item.name}
             loading="lazy"
+            onError={() => setImgFailed(true)}
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
           />
         ) : (

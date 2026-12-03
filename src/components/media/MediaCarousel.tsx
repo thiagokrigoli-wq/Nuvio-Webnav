@@ -27,7 +27,7 @@ export function MediaCarousel({ title, subtitle, addon, type, catalogId }: Media
           observer.disconnect();
         }
       },
-      { rootMargin: '250px' },
+      { rootMargin: '600px' },
     );
     observer.observe(el);
     return () => observer.disconnect();

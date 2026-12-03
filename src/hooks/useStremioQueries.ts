@@ -10,6 +10,7 @@ import {
   fetchStreams,
   fetchSubtitles,
 } from '../services/stremioClient';
+import { CINEMETA_FALLBACK_MANIFEST, CINEMETA_URL } from '../services/storageService';
 import type { InstalledAddon } from '../types/app';
 import type { StremioMetaDetail, StremioMetaPreview, StremioStream, StremioSubtitle } from '../types/stremio';
 
@@ -70,7 +71,7 @@ export function useMetaDetail(type: string | undefined, id: string | undefined) 
       cors.enabled,
       cors.proxyUrl,
     ],
-    enabled: Boolean(type && id && metaAddons.length > 0),
+    enabled: Boolean(type && id),
     staleTime: 1000 * 60 * 30,
     queryFn: async ({ signal }) => {
       let lastError: unknown = null;
@@ -84,6 +85,26 @@ export function useMetaDetail(type: string | undefined, id: string | undefined) 
           lastError = err;
         }
       }
+
+      const hasCinemeta = metaAddons.some((a) => a.transportUrl === CINEMETA_URL);
+      if (!signal.aborted && !hasCinemeta && (id!.startsWith('tt') || metaAddons.length === 0)) {
+        try {
+          const fallbackCinemeta: InstalledAddon = {
+            id: CINEMETA_FALLBACK_MANIFEST.id,
+            transportUrl: CINEMETA_URL,
+            manifest: CINEMETA_FALLBACK_MANIFEST,
+            enabled: true,
+            installedAt: 0,
+            isDefault: true,
+          };
+          const res = await fetchMeta(fallbackCinemeta, type!, id!, cors, signal);
+          if (res?.meta) return res.meta;
+        } catch (err) {
+          if (signal.aborted) throw err;
+          lastError = lastError ?? err;
+        }
+      }
+
       throw lastError ?? new Error('Metadados não encontrados nos addons ativos.');
     },
   });
@@ -119,7 +140,6 @@ export function useAddonStreams(type: string | undefined, id: string | undefined
       },
       enabled: Boolean(type && id),
       staleTime: 1000 * 60 * 3,
-      retry: 1,
     })),
   });
 
@@ -192,7 +212,6 @@ export function useAddonSubtitles(
       },
       enabled: Boolean(type && id),
       staleTime: 1000 * 60 * 10,
-      retry: 1,
     })),
   });
 

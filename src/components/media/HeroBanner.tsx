@@ -5,7 +5,13 @@ import { Play, Info, Star, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { StremioMetaPreview } from '../../types/stremio';
 import { useMetaDetail } from '../../hooks/useStremioQueries';
 
-export function HeroBanner({ items }: { items: StremioMetaPreview[] }) {
+export function HeroBanner({
+  items,
+  isLoading = false,
+}: {
+  items: StremioMetaPreview[];
+  isLoading?: boolean;
+}) {
   const navigate = useNavigate();
   const featured = items.slice(0, 6);
   const [index, setIndex] = useState(0);
@@ -28,6 +34,7 @@ export function HeroBanner({ items }: { items: StremioMetaPreview[] }) {
   const { data: fullMeta } = useMetaDetail(current?.type, current?.id);
 
   if (!current) {
+    if (!isLoading) return null;
     return (
       <div className="relative h-[58vh] min-h-[420px] max-h-[680px] w-full bg-[#121216] animate-pulse" />
     );
