@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, ExternalLink, Layers } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Layers, Play } from 'lucide-react';
 
 interface PlayerLoadingOverlayProps {
   title: string;
   subtitle?: string;
   backdropUrl?: string;
   statusText: string;
+  iosMkvWarning?: boolean;
   onBack?: () => void;
+  onManualPlay?: () => void;
   onSwitchStream?: () => void;
   onOpenVlc?: () => void;
+  onOpenInfuse?: () => void;
 }
 
 export function PlayerLoadingOverlay({
@@ -17,15 +20,18 @@ export function PlayerLoadingOverlay({
   subtitle,
   backdropUrl,
   statusText,
+  iosMkvWarning,
   onBack,
+  onManualPlay,
   onSwitchStream,
   onOpenVlc,
+  onOpenInfuse,
 }: PlayerLoadingOverlayProps) {
   const [showSlowHint, setShowSlowHint] = useState(false);
 
   useEffect(() => {
     setShowSlowHint(false);
-    const timer = window.setTimeout(() => setShowSlowHint(true), 8000);
+    const timer = window.setTimeout(() => setShowSlowHint(true), 4000);
     return () => window.clearTimeout(timer);
   }, [statusText]);
 
@@ -90,32 +96,52 @@ export function PlayerLoadingOverlay({
           <span>{statusText}</span>
         </div>
 
-        {showSlowHint && (onSwitchStream || onOpenVlc) && (
+        {(showSlowHint || iosMkvWarning) && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            className="pt-2 space-y-2.5"
+            className="pt-2 space-y-3"
           >
-            <p className="text-[11px] text-zinc-400">
-              Demorando mais que o normal para responder?
+            <p className="text-xs text-zinc-300 leading-relaxed max-w-sm">
+              {iosMkvWarning
+                ? 'Arquivos .mkv não são reproduzidos nativamente pelo Safari do iPhone. Abra no Infuse/VLC ou escolha uma fonte .mp4.'
+                : 'No celular, o navegador pode pausar o início automático ou a fonte estar em formato incompatível.'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {onSwitchStream && (
+              {onManualPlay && (
                 <button
                   type="button"
-                  onClick={onSwitchStream}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/40 text-xs font-semibold text-violet-200"
+                  onClick={onManualPlay}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-black text-xs font-bold shadow-lg"
                 >
-                  <Layers className="w-3.5 h-3.5" /> Trocar Stream
+                  <Play className="w-3.5 h-3.5 fill-black" /> Tocar Agora
+                </button>
+              )}
+              {onOpenInfuse && (
+                <button
+                  type="button"
+                  onClick={onOpenInfuse}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Abrir no Infuse
                 </button>
               )}
               {onOpenVlc && (
                 <button
                   type="button"
                   onClick={onOpenVlc}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-semibold text-zinc-200"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-black"
                 >
                   <ExternalLink className="w-3.5 h-3.5" /> Abrir no VLC
+                </button>
+              )}
+              {onSwitchStream && (
+                <button
+                  type="button"
+                  onClick={onSwitchStream}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-semibold text-zinc-200"
+                >
+                  <Layers className="w-3.5 h-3.5" /> Trocar Stream
                 </button>
               )}
             </div>

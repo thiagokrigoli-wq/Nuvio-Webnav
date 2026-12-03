@@ -8,11 +8,20 @@ type WebkitVideoElement = HTMLVideoElement & {
   webkitExitFullscreen?: () => void;
 };
 
+export function isAppleMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
 export function isMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
   return (
     window.matchMedia?.('(pointer: coarse)').matches ||
-    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    isAppleMobileDevice()
   );
 }
 

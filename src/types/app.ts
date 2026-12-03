@@ -99,6 +99,7 @@ export interface ParsedStreamInfo {
   codec?: string;
   audio?: string;
   isCached?: boolean;
+  isUncachedDebrid?: boolean;
   debridService?: string;
   sizeLabel?: string;
   seeders?: number;

@@ -42,17 +42,20 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   else if (/\b(ac3|dd5\.1)\b/i.test(combined)) audio = 'AC3';
   else if (/\b(aac)\b/i.test(combined)) audio = 'AAC';
 
+  const isUncachedDebrid = /\[(?:tb|rd|ad|pm|dl)\s*download\]|⏳/i.test(combined);
+
   let debridService: string | undefined;
-  if (/\b(rd\+|real-?debrid|\[rd\])\b/i.test(combined)) debridService = 'RD+';
-  else if (/\b(ad\+|all-?debrid|\[ad\])\b/i.test(combined)) debridService = 'AD+';
-  else if (/\b(tb\+|torbox|\[tb\])\b/i.test(combined)) debridService = 'TB+';
-  else if (/\b(pm\+|premiumize|\[pm\])\b/i.test(combined)) debridService = 'PM+';
-  else if (/\b(dl\+|debrid-?link)\b/i.test(combined)) debridService = 'DL+';
+  if (/\b(rd\+|real-?debrid|\[rd\+\])\b/i.test(combined)) debridService = 'RD+';
+  else if (/\b(ad\+|all-?debrid|\[ad\+\])\b/i.test(combined)) debridService = 'AD+';
+  else if (/\b(tb\+|\[tb\+\])\b/i.test(combined)) debridService = 'TB+';
+  else if (/\b(pm\+|premiumize|\[pm\+\])\b/i.test(combined)) debridService = 'PM+';
+  else if (/\b(dl\+|debrid-?link|\[dl\+\])\b/i.test(combined)) debridService = 'DL+';
 
   const isCached = Boolean(
-    debridService ||
-      /[⚡🚀]/.test(combined) ||
-      /\b(cached|instant)\b/i.test(combined),
+    !isUncachedDebrid &&
+      (debridService ||
+        /[⚡🚀]/.test(combined) ||
+        /\b(cached|instant)\b/i.test(combined)),
   );
 
   let sizeLabel: string | undefined;
@@ -94,6 +97,7 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
     codec,
     audio,
     isCached,
+    isUncachedDebrid,
     debridService,
     sizeLabel,
     seeders,

@@ -35,6 +35,7 @@ import { buildExternalPlayerUrls } from '../../services/streamParser';
 import {
   enterImmersivePlayerMode,
   exitImmersivePlayerMode,
+  isAppleMobileDevice,
   isMobileViewport,
   lockLandscapeOrientation,
   togglePlayerFullscreen,
@@ -509,6 +510,8 @@ export function VideoPlayer({
       <video
         ref={videoRef}
         playsInline
+        autoPlay
+        preload="auto"
         onClick={(e) => {
           e.stopPropagation();
           togglePlay();
@@ -623,12 +626,26 @@ export function VideoPlayer({
             }
             backdropUrl={background || poster}
             statusText={loadingStatus}
+            iosMkvWarning={
+              isAppleMobileDevice() &&
+              /\.mkv(\?|$|\s)/i.test(
+                `${subtitleExtra?.filename ?? ''} ${streamName ?? ''} ${streamUrl}`,
+              )
+            }
             onBack={() => {
               persistProgress();
               onBack();
             }}
+            onManualPlay={() => {
+              const v = videoRef.current;
+              setIsInitialLoading(false);
+              if (v) {
+                void v.play().catch(() => {});
+              }
+            }}
             onSwitchStream={() => setShowStreamSwitcher(true)}
             onOpenVlc={() => openExternal('vlc')}
+            onOpenInfuse={() => openExternal('infuse')}
           />
         )}
       </AnimatePresence>

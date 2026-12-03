@@ -7,6 +7,7 @@ import {
 } from '../../services/streamParser';
 import { Badge } from '../ui/Toast';
 import { useAppStore } from '../../store/useAppStore';
+import { isAppleMobileDevice } from '../../utils/fullscreen';
 
 interface StreamItemProps {
   stream: StremioStream;
@@ -29,9 +30,15 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
   const browserSupportsHevc =
     typeof document !== 'undefined' &&
     document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '';
+  const isIosDevice = isAppleMobileDevice();
+  const isMkvStream = /\.mkv(\?|$|\s)/i.test(
+    `${stream.behaviorHints?.filename ?? ''} ${parsed.cleanDescription} ${stream.url ?? ''}`,
+  );
   const mayLackVideoCodec =
     canPlayInBrowser &&
-    (parsed.hdr === 'DV' || (parsed.codec === 'HEVC' && !browserSupportsHevc));
+    (parsed.hdr === 'DV' ||
+      (parsed.codec === 'HEVC' && !browserSupportsHevc) ||
+      (isIosDevice && isMkvStream));
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -97,6 +104,9 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
                 {parsed.debridService || 'Cached'}
               </Badge>
             )}
+            {parsed.isUncachedDebrid && (
+              <Badge variant="amber">Não em cache (pode demorar)</Badge>
+            )}
             {!parsed.isCached && torboxCached && (
               <Badge variant="emerald">
                 <Zap className="w-3 h-3" />
@@ -105,7 +115,11 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
             )}
             {parsed.codec && <Badge>{parsed.codec}</Badge>}
             {mayLackVideoCodec && (
-              <Badge variant="amber">Codec pode exigir VLC</Badge>
+              <Badge variant="amber">
+                {isIosDevice && isMkvStream
+                  ? 'MKV (Use Infuse/VLC no iOS)'
+                  : 'Codec pode exigir VLC'}
+              </Badge>
             )}
             {parsed.audio && <Badge>{parsed.audio}</Badge>}
             {parsed.sizeLabel && <Badge>{parsed.sizeLabel}</Badge>}
