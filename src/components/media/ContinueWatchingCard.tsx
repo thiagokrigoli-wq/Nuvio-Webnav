@@ -19,7 +19,9 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
   const displayImage = item.background || item.poster || meta?.background || meta?.poster;
 
   const handleResume = () => {
-    void enterImmersivePlayerMode();
+    if (item.streamUrl) {
+      void enterImmersivePlayerMode();
+    }
     const watchPath =
       item.type === 'series' && item.season !== undefined && item.episode !== undefined
         ? `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}/${item.season}/${item.episode}`
@@ -33,6 +35,7 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
         preferredAddonName: item.addonName,
         videoId: item.videoId,
         resumeTime: item.currentTime,
+        fromContinueWatching: true,
       },
     });
   };
