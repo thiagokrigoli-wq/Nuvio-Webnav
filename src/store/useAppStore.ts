@@ -337,20 +337,41 @@ export const useAppStore = create<AppState>((set, get) => ({
         })),
       ]);
 
-      const mergedHistory = progressRes.history.map((cloudItem) => {
-        const prev = existingLocal.history.find((h) => h.id === cloudItem.id);
-        return prev
-          ? {
-              ...cloudItem,
-              name: prev.name !== prev.id ? prev.name : cloudItem.name,
-              poster: prev.poster ?? cloudItem.poster,
-              background: prev.background ?? cloudItem.background,
-              streamUrl: prev.streamUrl,
-              streamName: prev.streamName,
-              episodeTitle: prev.episodeTitle,
-            }
-          : cloudItem;
-      });
+      const latestLocal = get().profileData;
+      const historyMap = new Map<string, WatchHistoryItem>();
+      const makeKey = (h: WatchHistoryItem) =>
+        h.type === 'series' && h.season !== undefined && h.episode !== undefined
+          ? `${h.id}:s${h.season}e${h.episode}`
+          : h.id;
+
+      for (const localItem of latestLocal.history) {
+        historyMap.set(makeKey(localItem), localItem);
+      }
+
+      for (const cloudItem of progressRes.history) {
+        const key = makeKey(cloudItem);
+        const prev = historyMap.get(key) ?? existingLocal.history.find((h) => makeKey(h) === key);
+        if (!prev) {
+          historyMap.set(key, cloudItem);
+        } else if (prev.updatedAt > cloudItem.updatedAt) {
+          // Keep newer local/Infuse progress that hasn't finished syncing up yet
+          historyMap.set(key, prev);
+        } else {
+          historyMap.set(key, {
+            ...cloudItem,
+            name: prev.name !== prev.id ? prev.name : cloudItem.name,
+            poster: prev.poster ?? cloudItem.poster,
+            background: prev.background ?? cloudItem.background,
+            streamUrl: prev.streamUrl,
+            streamName: prev.streamName,
+            episodeTitle: prev.episodeTitle,
+          });
+        }
+      }
+
+      const mergedHistory = Array.from(historyMap.values())
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 100);
 
       const baseSettings = existingLocal.settings ?? createDefaultSettings();
       const nextData: ProfileData = {
@@ -358,6 +379,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         library: libRes.items,
         history: mergedHistory,
         watchedEpisodes: {
+          ...latestLocal.watchedEpisodes,
           ...existingLocal.watchedEpisodes,
           ...watchedRes.watchedEpisodes,
         },

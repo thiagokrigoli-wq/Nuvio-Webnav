@@ -63,12 +63,8 @@ export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPl
     }
   };
 
-  const openExternal = (e: React.MouseEvent, target: 'vlc' | 'infuse') => {
-    e.stopPropagation();
-    if (!playableUrl) return;
-
-    if (target === 'infuse' && mediaContext) {
-      const saved = history.find((h) => {
+  const savedProgress = mediaContext
+    ? history.find((h) => {
         if (h.id !== mediaContext.metaId) return false;
         if (mediaContext.type === 'series') {
           return (
@@ -80,9 +76,24 @@ export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPl
           );
         }
         return true;
-      });
+      })
+    : undefined;
+  const infuseResumeSec =
+    savedProgress && !savedProgress.completed && savedProgress.currentTime > 5
+      ? Math.floor(savedProgress.currentTime)
+      : undefined;
 
-      const resumeSeconds = saved && !saved.completed ? saved.currentTime : undefined;
+  const formatMmSs = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  const openExternal = (e: React.MouseEvent, target: 'vlc' | 'infuse') => {
+    e.stopPropagation();
+    if (!playableUrl) return;
+
+    if (target === 'infuse' && mediaContext) {
       const xSuccessUrl = prepareInfuseCallback({
         metaId: mediaContext.metaId,
         type: mediaContext.type,
@@ -95,12 +106,15 @@ export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPl
         videoId: mediaContext.videoId,
         streamUrl: playableUrl,
         streamName: stream.name || stream.description || stream.title || addonName,
-        knownDuration: saved?.duration && saved.duration > 0 ? saved.duration : undefined,
+        knownDuration:
+          savedProgress?.duration && savedProgress.duration > 0
+            ? savedProgress.duration
+            : undefined,
         runtimeSeconds: parseRuntimeSeconds(mediaContext.runtime),
       });
 
       const urls = buildExternalPlayerUrls(playableUrl, {
-        positionSeconds: resumeSeconds,
+        positionSeconds: infuseResumeSec,
         filename: stream.behaviorHints?.filename,
         xSuccessUrl,
       });
@@ -247,9 +261,13 @@ export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPl
             type="button"
             onClick={(e) => openExternal(e, 'infuse')}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-300"
-            title="Abrir no Infuse"
+            title={
+              infuseResumeSec
+                ? `Retomar no Infuse de ${formatMmSs(infuseResumeSec)}`
+                : 'Abrir no Infuse'
+            }
           >
-            Infuse
+            {infuseResumeSec ? `Infuse (${formatMmSs(infuseResumeSec)})` : 'Infuse'}
           </button>
         </div>
       ) : magnetUrl ? (
