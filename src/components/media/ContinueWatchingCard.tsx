@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { Play, X } from 'lucide-react';
+import { Layers, Play, X } from 'lucide-react';
 import type { WatchHistoryItem } from '../../types/app';
 import { useAppStore } from '../../store/useAppStore';
 import { useMetaDetail } from '../../hooks/useStremioQueries';
@@ -17,27 +17,31 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
 
   const displayName = meta?.name ?? item.name;
   const displayImage = item.background || item.poster || meta?.background || meta?.poster;
+  const hasVerifiedSource = Boolean(item.streamSourceVerified && item.streamUrl);
 
-  const handleResume = () => {
-    if (item.streamUrl) {
+  const watchPath =
+    item.type === 'series' && item.season !== undefined && item.episode !== undefined
+      ? `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}/${item.season}/${item.episode}`
+      : `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}`;
+
+  const handleResume = (forceSourceChoice = false) => {
+    if (!forceSourceChoice && hasVerifiedSource) {
       void enterImmersivePlayerMode();
     }
-    const watchPath =
-      item.type === 'series' && item.season !== undefined && item.episode !== undefined
-        ? `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}/${item.season}/${item.episode}`
-        : `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}`;
 
     navigate(watchPath, {
       state: {
-        streamUrl: item.streamUrl,
+        streamUrl: !forceSourceChoice && hasVerifiedSource ? item.streamUrl : undefined,
         streamName: item.streamName,
         filename: item.streamFilename,
         streamDescription: item.streamDescription,
+        streamSourceVerified: !forceSourceChoice && hasVerifiedSource,
         preferredAddonId: item.addonId,
         preferredAddonName: item.addonName,
         videoId: item.videoId,
         resumeTime: item.currentTime,
         fromContinueWatching: true,
+        forceSourceChoice,
       },
     });
   };
@@ -52,7 +56,7 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
       <button
         type="button"
         data-nav-item
-        onClick={handleResume}
+        onClick={() => handleResume(false)}
         className="nv-focusable w-full text-left block"
       >
         <div className="relative aspect-video bg-zinc-900 overflow-hidden">
@@ -73,6 +77,18 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
             <div className="w-12 h-12 rounded-full bg-white/95 text-black flex items-center justify-center shadow-2xl">
               <Play className="w-5 h-5 fill-black ml-0.5" />
             </div>
+          </div>
+
+          <div className="absolute top-2 left-2">
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold backdrop-blur-md border ${
+                hasVerifiedSource
+                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
+                  : 'bg-black/65 border-white/15 text-zinc-200'
+              }`}
+            >
+              {hasVerifiedSource && item.addonName ? item.addonName : 'Escolher fonte'}
+            </span>
           </div>
 
           <div className="absolute bottom-2.5 left-3 right-3">
@@ -97,18 +113,32 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
         </div>
       </button>
 
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          void removeWatchHistory(item.id);
-        }}
-        title="Remover do histórico"
-        aria-label="Remover do histórico"
-        className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-zinc-300 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity border border-white/10"
-      >
-        <X className="w-3.5 h-3.5" />
-      </button>
+      <div className="absolute top-2 right-2 flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleResume(true);
+          }}
+          title="Escolher outra fonte"
+          aria-label="Escolher outra fonte"
+          className="p-1.5 rounded-full bg-black/75 text-zinc-200 hover:text-white border border-white/15"
+        >
+          <Layers className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void removeWatchHistory(item.id);
+          }}
+          title="Remover do histórico"
+          aria-label="Remover do histórico"
+          className="p-1.5 rounded-full bg-black/75 text-zinc-300 hover:text-white border border-white/15"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
     </div>
   );
 }

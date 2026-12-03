@@ -253,10 +253,15 @@ export function DetailsPage() {
               ? `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${epSeason}/${epNum}`
               : `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
 
+          const ownerAddon = groups.find((g) => g.streams.includes(stream));
           navigate(watchPath, {
             state: {
               streamUrl: resolved.url,
               streamName: stream.name || stream.description || stream.title || 'TorBox',
+              streamDescription: stream.description || stream.title,
+              streamSourceVerified: true,
+              preferredAddonId: ownerAddon?.addon.id,
+              preferredAddonName: ownerAddon?.addon.manifest.name,
               videoId: streamTargetId,
               resumeTime,
               filename: resolved.filename ?? stream.behaviorHints?.filename,
@@ -293,6 +298,7 @@ export function DetailsPage() {
               streamName: stream.name || stream.description || stream.title || 'Torrent Local',
               preferredAddonId: ownerAddon?.addon.id,
               preferredAddonName: ownerAddon?.addon.manifest.name,
+              streamSourceVerified: true,
               videoId: streamTargetId,
               resumeTime,
               filename: stream.behaviorHints?.filename,
@@ -330,6 +336,7 @@ export function DetailsPage() {
         streamUrl: stream.url,
         streamName: stream.name || stream.description || stream.title || 'Stream',
         streamDescription: stream.description || stream.title,
+        streamSourceVerified: true,
         preferredAddonId: ownerAddon?.addon.id,
         preferredAddonName: ownerAddon?.addon.manifest.name,
         videoId: streamTargetId,
@@ -499,7 +506,12 @@ export function DetailsPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    void enterImmersivePlayerMode();
+                    const hasVerified = Boolean(
+                      latestTitleHistory.streamSourceVerified && latestTitleHistory.streamUrl,
+                    );
+                    if (hasVerified) {
+                      void enterImmersivePlayerMode();
+                    }
                     const watchPath =
                       type === 'series' &&
                       latestTitleHistory.season !== undefined &&
@@ -508,10 +520,16 @@ export function DetailsPage() {
                         : `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
                     navigate(watchPath, {
                       state: {
-                        streamUrl: latestTitleHistory.streamUrl,
+                        streamUrl: hasVerified ? latestTitleHistory.streamUrl : undefined,
                         streamName: latestTitleHistory.streamName,
+                        filename: latestTitleHistory.streamFilename,
+                        streamDescription: latestTitleHistory.streamDescription,
+                        streamSourceVerified: hasVerified,
+                        preferredAddonId: latestTitleHistory.addonId,
+                        preferredAddonName: latestTitleHistory.addonName,
                         videoId: latestTitleHistory.videoId,
                         resumeTime: latestTitleHistory.currentTime,
+                        fromContinueWatching: true,
                       },
                     });
                   }}

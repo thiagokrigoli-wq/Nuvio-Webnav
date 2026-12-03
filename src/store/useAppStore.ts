@@ -357,17 +357,23 @@ export const useAppStore = create<AppState>((set, get) => ({
           // Keep newer local/Infuse progress that hasn't finished syncing up yet
           historyMap.set(key, prev);
         } else {
+          const sameSession = cloudItem.updatedAt - prev.updatedAt <= 5000;
           historyMap.set(key, {
             ...cloudItem,
             name: prev.name !== prev.id ? prev.name : cloudItem.name,
             poster: prev.poster ?? cloudItem.poster,
             background: prev.background ?? cloudItem.background,
-            addonId: prev.addonId,
-            addonName: prev.addonName,
-            streamUrl: prev.streamUrl,
-            streamName: prev.streamName,
-            streamFilename: prev.streamFilename,
-            streamDescription: prev.streamDescription,
+            ...(sameSession
+              ? {
+                  addonId: prev.addonId,
+                  addonName: prev.addonName,
+                  streamUrl: prev.streamUrl,
+                  streamName: prev.streamName,
+                  streamFilename: prev.streamFilename,
+                  streamDescription: prev.streamDescription,
+                  streamSourceVerified: prev.streamSourceVerified,
+                }
+              : {}),
             episodeTitle: prev.episodeTitle,
           });
         }

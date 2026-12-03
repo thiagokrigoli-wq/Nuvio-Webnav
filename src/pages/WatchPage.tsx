@@ -33,7 +33,9 @@ interface WatchLocationState {
   embeddedSubtitles?: StremioSubtitle[];
   preferredAddonId?: string;
   preferredAddonName?: string;
+  streamSourceVerified?: boolean;
   fromContinueWatching?: boolean;
+  forceSourceChoice?: boolean;
   fromNextEpisode?: boolean;
 }
 
@@ -131,8 +133,14 @@ export function WatchPage() {
   );
 
   const rawSavedStreamUrl = navState.streamUrl ?? savedHistoryItem?.streamUrl;
+  const hasVerifiedSavedUrl = Boolean(
+    !navState.forceSourceChoice &&
+      (navState.streamSourceVerified ?? savedHistoryItem?.streamSourceVerified),
+  );
   const savedStreamUrl =
-    rawSavedStreamUrl && !failedStreamUrls[rawSavedStreamUrl] ? rawSavedStreamUrl : undefined;
+    hasVerifiedSavedUrl && rawSavedStreamUrl && !failedStreamUrls[rawSavedStreamUrl]
+      ? rawSavedStreamUrl
+      : undefined;
   const savedStreamName = navState.streamName ?? savedHistoryItem?.streamName;
   const savedFilename = navState.filename ?? savedHistoryItem?.streamFilename;
   const savedStreamDescription =
@@ -207,10 +215,11 @@ export function WatchPage() {
 
   const needsSourceChoice = Boolean(
     !overrideStream &&
-      !savedStreamUrl &&
-      !fallbackMatch?.matchedExact &&
-      !navState.fromNextEpisode &&
-      (navState.fromContinueWatching || resolvedInitialTime > 2),
+      (navState.forceSourceChoice ||
+        (!savedStreamUrl &&
+          !fallbackMatch?.matchedExact &&
+          !navState.fromNextEpisode &&
+          (navState.fromContinueWatching || resolvedInitialTime > 2))),
   );
 
   const pickerEntries = useMemo(() => {
@@ -515,6 +524,7 @@ export function WatchPage() {
       streamUrl={activeStreamUrl}
       streamName={activeStreamName}
       streamDescription={activeStreamDescription}
+      streamSourceVerified={Boolean(overrideStream || hasVerifiedSavedUrl)}
       initialTime={resolvedInitialTime}
       allowAutoFallback={Boolean(navState.fromNextEpisode)}
       embeddedSubtitles={overrideStream?.subtitles ?? navState.embeddedSubtitles}

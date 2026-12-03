@@ -67,6 +67,7 @@ function AppContent() {
       videoId: cb.videoId,
       streamUrl: cb.streamUrl,
       streamName: cb.streamName,
+      streamSourceVerified: Boolean(cb.streamUrl),
       currentTime: cb.position,
       duration: cb.duration,
       completed: cb.completed,

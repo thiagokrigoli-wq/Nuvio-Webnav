@@ -69,6 +69,7 @@ interface VideoPlayerProps {
   autoOpenStreamSwitcher?: boolean;
   allowAutoFallback?: boolean;
   streamDescription?: string;
+  streamSourceVerified?: boolean;
   embeddedSubtitles?: StremioSubtitle[];
   subtitleExtra?: { videoHash?: string; videoSize?: number; filename?: string };
   streamGroups: Array<{
@@ -114,6 +115,7 @@ export function VideoPlayer({
   autoOpenStreamSwitcher = false,
   allowAutoFallback = false,
   streamDescription,
+  streamSourceVerified,
   embeddedSubtitles,
   subtitleExtra,
   streamGroups,
@@ -229,6 +231,7 @@ export function VideoPlayer({
         streamName,
         streamFilename: subtitleExtra?.filename,
         streamDescription,
+        streamSourceVerified,
         currentTime: forceCompleted ? d : t,
         duration: d,
         ...(forceCompleted ? { completed: true } : {}),
@@ -250,6 +253,7 @@ export function VideoPlayer({
       streamName,
       subtitleExtra?.filename,
       streamDescription,
+      streamSourceVerified,
       upsertWatchHistory,
     ],
   );
