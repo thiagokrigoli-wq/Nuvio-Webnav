@@ -145,6 +145,9 @@ export function VideoPlayer({
   const hasStartedPlaybackRef = useRef(false);
   const autoMarkedWatchedRef = useRef(false);
   const tryAutoFallbackRef = useRef<(detailText: string) => boolean>(() => false);
+  const persistProgressRef = useRef<(forceCompleted?: boolean) => void>(() => {});
+  const remoteVttUrlRef = useRef<string | null>(null);
+  const localVttUrlsRef = useRef<string[]>([]);
 
   const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -153,6 +156,9 @@ export function VideoPlayer({
   const markStreamFailed = useAppStore((s) => s.markStreamFailed);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const cors = useCorsConfig();
+  const corsRef = useRef(cors);
+  corsRef.current = cors;
+  const playbackRateRef = useRef(settings.defaultPlaybackRate || 1);
 
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(initialTime);
@@ -161,6 +167,7 @@ export function VideoPlayer({
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(settings.defaultPlaybackRate || 1);
+  playbackRateRef.current = playbackRate;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -257,6 +264,27 @@ export function VideoPlayer({
       upsertWatchHistory,
     ],
   );
+  persistProgressRef.current = persistProgress;
+
+  useEffect(() => {
+    return () => {
+      if (hideControlsTimer.current) {
+        window.clearTimeout(hideControlsTimer.current);
+      }
+      if (remoteVttUrlRef.current) {
+        URL.revokeObjectURL(remoteVttUrlRef.current);
+        remoteVttUrlRef.current = null;
+      }
+      for (const blobUrl of localVttUrlsRef.current) {
+        URL.revokeObjectURL(blobUrl);
+      }
+      localVttUrlsRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    setUseProxyForStream(false);
+  }, [streamUrl]);
 
   // Auto-hide controls
   const pokeControls = useCallback(() => {
@@ -295,8 +323,9 @@ export function VideoPlayer({
     }
 
     const isHls = /\.m3u8(\?|$)/i.test(streamUrl) || /m3u8/i.test(streamUrl);
+    const activeCors = corsRef.current;
     const effectiveUrl =
-      useProxyForStream && cors.enabled ? applyCorsProxy(streamUrl, cors) : streamUrl;
+      useProxyForStream && activeCors.enabled ? applyCorsProxy(streamUrl, activeCors) : streamUrl;
 
     const tryApplyInitialSeek = () => {
       const target = initialTimeRef.current;
@@ -315,7 +344,7 @@ export function VideoPlayer({
     const onLoadedMeta = () => {
       setLoadingStatus('Carregando buffer inicial...');
       tryApplyInitialSeek();
-      video.playbackRate = playbackRate;
+      video.playbackRate = playbackRateRef.current;
       void video.play().catch(() => {
         // Autoplay blocked by browser policy until user clicks play
         setIsInitialLoading(false);
@@ -346,7 +375,8 @@ export function VideoPlayer({
       hls.attachMedia(video);
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (data.fatal) {
-          if (!useProxyForStream && cors.enabled && cors.proxyUrl.trim()) {
+          const latestCors = corsRef.current;
+          if (!useProxyForStream && latestCors.enabled && latestCors.proxyUrl.trim()) {
             setUseProxyForStream(true);
             return;
           }
@@ -375,7 +405,7 @@ export function VideoPlayer({
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
-      persistProgress();
+      persistProgressRef.current();
     };
   }, [streamUrl, useProxyForStream]);
 
@@ -493,7 +523,15 @@ export function VideoPlayer({
   };
 
   const handleSelectSubtitle = async (option: ActiveSubtitleOption | null) => {
+    const clearRemoteUrl = () => {
+      if (remoteVttUrlRef.current) {
+        URL.revokeObjectURL(remoteVttUrlRef.current);
+        remoteVttUrlRef.current = null;
+      }
+    };
+
     if (!option) {
+      clearRemoteUrl();
       setSelectedSubId(null);
       setActiveCues([]);
       setActiveVttUrl(null);
@@ -503,6 +541,7 @@ export function VideoPlayer({
     if (option.isLocal) {
       const local = localSubtitles.find((l) => l.id === option.id);
       if (local) {
+        clearRemoteUrl();
         setSelectedSubId(local.id);
         setActiveCues(local.cues);
         setActiveVttUrl(local.vttBlobUrl);
@@ -514,7 +553,9 @@ export function VideoPlayer({
     setSelectedSubId(option.id);
     setLoadingActiveSub(true);
     try {
-      const { cues, vttBlobUrl } = await fetchAndParseSubtitle(option.url, cors);
+      const { cues, vttBlobUrl } = await fetchAndParseSubtitle(option.url, corsRef.current);
+      clearRemoteUrl();
+      remoteVttUrlRef.current = vttBlobUrl;
       setActiveCues(cues);
       setActiveVttUrl(vttBlobUrl);
       pushToast(`Legenda carregada (${cues.length} falas).`, 'success');
@@ -523,6 +564,7 @@ export function VideoPlayer({
         err instanceof Error ? err.message : 'Erro ao carregar legenda.',
         'error',
       );
+      clearRemoteUrl();
       setSelectedSubId(null);
       setActiveCues([]);
       setActiveVttUrl(null);
@@ -536,6 +578,7 @@ export function VideoPlayer({
       const text = await file.text();
       const { cues, vttContent } = parseSubtitleText(text);
       const vttBlobUrl = createVttBlobUrl(vttContent);
+      localVttUrlsRef.current.push(vttBlobUrl);
       const id = `local-${Date.now()}`;
       const newSub = {
         id,

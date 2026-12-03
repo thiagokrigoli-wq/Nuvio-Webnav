@@ -52,6 +52,7 @@ import {
   setCloudProfilePin,
   signInWithNuvioAccount,
   signUpWithNuvioAccount,
+  subscribeNuvioSessionUpdates,
   verifyCloudProfilePin,
   type NuvioCloudSession,
 } from '../services/nuvioSyncService';
@@ -146,6 +147,13 @@ interface AppState {
   clearFailedStream: (url: string) => void;
 }
 
+let initPromise: Promise<void> | null = null;
+let syncEpoch = 0;
+let addonsMutationSeq = 0;
+let libraryMutationSeq = 0;
+let watchedMutationSeq = 0;
+let settingsMutationSeq = 0;
+
 function persistCurrentProfileData(state: AppState, nextData: ProfileData): void {
   if (!state.activeProfileId) return;
   void saveProfileData(state.activeProfileId, nextData);
@@ -155,6 +163,31 @@ function getActiveCloudProfileIndex(state: AppState): number | null {
   if (!state.nuvioSession) return null;
   const active = state.profiles.find((p) => p.id === state.activeProfileId);
   return active?.cloudProfileIndex ?? null;
+}
+
+function getActiveCloudAddonProfileIndex(state: AppState): number | null {
+  if (!state.nuvioSession) return null;
+  const active = state.profiles.find((p) => p.id === state.activeProfileId);
+  if (!active?.cloudProfileIndex) return null;
+  return active.usesPrimaryAddons && active.cloudProfileIndex > 1 ? 1 : active.cloudProfileIndex;
+}
+
+function runCloudPush<T>(
+  get: () => AppState,
+  set: (partial: Partial<AppState>) => void,
+  task: (session: NuvioCloudSession) => Promise<{ data?: T; session: NuvioCloudSession }>,
+): void {
+  const session = get().nuvioSession;
+  if (!session) return;
+  const expectedUserId = session.user.id;
+  void task(session)
+    .then((res) => {
+      const current = get();
+      if (current.nuvioSession && current.nuvioSession.user.id === expectedUserId) {
+        set({ nuvioSession: res.session });
+      }
+    })
+    .catch(() => {});
 }
 
 async function hashLocalPin(pin: string): Promise<string> {
@@ -180,56 +213,75 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   init: async () => {
     if (get().initialized) return;
+    if (initPromise) return initPromise;
 
-    const storedSession = loadStoredNuvioSession();
-    if (storedSession) {
-      try {
-        const freshSession = await ensureFreshNuvioSession(storedSession);
-        const { data: cloudRows, session: s1 } = await pullCloudProfiles(freshSession);
-        if (Array.isArray(cloudRows) && cloudRows.length > 0) {
-          const mappedProfiles = cloudRows
-            .sort((a, b) => a.profile_index - b.profile_index)
-            .map(mapCloudProfileToUserProfile);
-          const storedActiveId = getStoredActiveProfileId();
-          const active =
-            mappedProfiles.find((p) => p.id === storedActiveId) ?? mappedProfiles[0];
-          const localCached = await loadProfileData(active.id);
-
-          const shouldAutoEnter = Boolean(storedActiveId) && !active.pinEnabled;
-
-          set({
-            initialized: true,
-            nuvioSession: s1,
-            profiles: mappedProfiles,
-            activeProfileId: active.id,
-            profileSelectedThisSession: shouldAutoEnter,
-            profileData: localCached,
-          });
-
-          if (shouldAutoEnter) {
-            void get().syncCurrentProfileFromCloud();
-          }
-          return;
-        }
-      } catch {
-        // Fall back to local profiles if offline or token expired
+    subscribeNuvioSessionUpdates((updated) => {
+      const current = get();
+      if (current.nuvioSession && current.nuvioSession.user.id === updated.user.id) {
+        set({ nuvioSession: updated });
       }
-    }
-
-    const profiles = await loadAllProfiles();
-    const storedActiveId = getStoredActiveProfileId();
-    const activeProfile = profiles.find((p) => p.id === storedActiveId) ?? profiles[0];
-    const data = await loadProfileData(activeProfile.id);
-
-    set({
-      initialized: true,
-      nuvioSession: storedSession,
-      profiles,
-      activeProfileId: activeProfile.id,
-      profileSelectedThisSession:
-        profiles.length === 1 && Boolean(storedActiveId) && !activeProfile.pinEnabled,
-      profileData: data,
     });
+
+    initPromise = (async () => {
+      const storedSession = loadStoredNuvioSession();
+      if (storedSession) {
+        try {
+          const freshSession = await ensureFreshNuvioSession(storedSession);
+          const { data: cloudRows, session: s1 } = await pullCloudProfiles(freshSession);
+          if (Array.isArray(cloudRows) && cloudRows.length > 0) {
+            const mappedProfiles = cloudRows
+              .sort((a, b) => a.profile_index - b.profile_index)
+              .map(mapCloudProfileToUserProfile);
+            const storedActiveId = getStoredActiveProfileId();
+            const matchedActive = storedActiveId
+              ? mappedProfiles.find((p) => p.id === storedActiveId)
+              : undefined;
+            const active = matchedActive ?? mappedProfiles[0];
+            const localCached = await loadProfileData(active.id);
+
+            const shouldAutoEnter = Boolean(matchedActive) && !active.pinEnabled;
+
+            set({
+              initialized: true,
+              nuvioSession: s1,
+              profiles: mappedProfiles,
+              activeProfileId: active.id,
+              profileSelectedThisSession: shouldAutoEnter,
+              profileData: localCached,
+            });
+
+            if (shouldAutoEnter) {
+              void get().syncCurrentProfileFromCloud();
+            }
+            return;
+          }
+        } catch {
+          // Fall back to local profiles if offline or token expired
+        }
+      }
+
+      const profiles = await loadAllProfiles();
+      const storedActiveId = getStoredActiveProfileId();
+      const matchedLocal = storedActiveId
+        ? profiles.find((p) => p.id === storedActiveId)
+        : undefined;
+      const activeProfile = matchedLocal ?? profiles[0];
+      const data = await loadProfileData(activeProfile.id);
+
+      set({
+        initialized: true,
+        nuvioSession: null,
+        profiles,
+        activeProfileId: activeProfile.id,
+        profileSelectedThisSession:
+          profiles.length === 1 && Boolean(matchedLocal) && !activeProfile.pinEnabled,
+        profileData: data,
+      });
+    })().finally(() => {
+      initPromise = null;
+    });
+
+    return initPromise;
   },
 
   loginNuvio: async (
@@ -253,6 +305,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ]);
         const { data: retryRows, session: s2 } = await pullCloudProfiles(nextSession);
         const retryMapped = (retryRows ?? []).map(mapCloudProfileToUserProfile);
+        setStoredActiveProfileId(null);
         set({
           nuvioSession: s2,
           profiles: retryMapped,
@@ -263,6 +316,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
+      setStoredActiveProfileId(null);
       set({
         nuvioSession: nextSession,
         profiles: mapped,
@@ -297,6 +351,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   logoutNuvio: async () => {
+    ++syncEpoch;
     saveStoredNuvioSession(null);
     setStoredActiveProfileId(null);
     const localProfiles = await loadAllProfiles();
@@ -308,6 +363,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeProfileId: first.id,
       profileSelectedThisSession: false,
       profileData: data,
+      cloudSyncing: false,
       lastSyncedAt: null,
     });
   },
@@ -318,13 +374,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     const activeProfile = state.profiles.find((p) => p.id === state.activeProfileId);
     if (!session || !activeProfile?.cloudProfileIndex) return;
 
+    const myEpoch = ++syncEpoch;
+    const targetProfileId = activeProfile.id;
+    const expectedUserId = session.user.id;
+    const startAddonsSeq = addonsMutationSeq;
+    const startLibSeq = libraryMutationSeq;
+    const startWatchedSeq = watchedMutationSeq;
+    const startSettingsSeq = settingsMutationSeq;
+
     const pIdx = activeProfile.cloudProfileIndex;
     const addonProfileIdx =
       activeProfile.usesPrimaryAddons && pIdx > 1 ? 1 : pIdx;
 
     set({ cloudSyncing: true });
     try {
-      const existingLocal = await loadProfileData(activeProfile.id);
+      const existingLocal = await loadProfileData(targetProfileId);
 
       const [addonsRes, libRes, progressRes, watchedRes, credsRes] = await Promise.all([
         pullCloudAddons(session, addonProfileIdx),
@@ -337,7 +401,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         })),
       ]);
 
-      const latestLocal = get().profileData;
+      const currentAfterFetch = get();
+      if (
+        syncEpoch !== myEpoch ||
+        currentAfterFetch.activeProfileId !== targetProfileId ||
+        !currentAfterFetch.nuvioSession ||
+        currentAfterFetch.nuvioSession.user.id !== expectedUserId
+      ) {
+        if (syncEpoch === myEpoch) set({ cloudSyncing: false });
+        return;
+      }
+
+      const latestLocal = currentAfterFetch.profileData;
       const historyMap = new Map<string, WatchHistoryItem>();
       const makeKey = (h: WatchHistoryItem) =>
         h.type === 'series' && h.season !== undefined && h.episode !== undefined
@@ -383,23 +458,43 @@ export const useAppStore = create<AppState>((set, get) => ({
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 100);
 
-      const baseSettings = existingLocal.settings ?? createDefaultSettings();
+      const baseSettings =
+        (settingsMutationSeq !== startSettingsSeq ? latestLocal.settings : existingLocal.settings) ??
+        createDefaultSettings();
+
       const nextData: ProfileData = {
-        addons: addonsRes.addons,
-        library: libRes.items,
+        addons: addonsMutationSeq === startAddonsSeq ? addonsRes.addons : latestLocal.addons,
+        library: libraryMutationSeq === startLibSeq ? libRes.items : latestLocal.library,
         history: mergedHistory,
-        watchedEpisodes: {
-          ...latestLocal.watchedEpisodes,
-          ...existingLocal.watchedEpisodes,
-          ...watchedRes.watchedEpisodes,
-        },
-        settings: {
-          ...baseSettings,
-          torboxApiKey: credsRes.torboxApiKey ?? baseSettings.torboxApiKey,
-        },
+        watchedEpisodes:
+          watchedMutationSeq === startWatchedSeq
+            ? {
+                ...latestLocal.watchedEpisodes,
+                ...watchedRes.watchedEpisodes,
+              }
+            : latestLocal.watchedEpisodes,
+        settings:
+          settingsMutationSeq === startSettingsSeq
+            ? {
+                ...baseSettings,
+                torboxApiKey: credsRes.torboxApiKey ?? baseSettings.torboxApiKey,
+              }
+            : latestLocal.settings,
       };
 
-      await saveProfileData(activeProfile.id, nextData);
+      await saveProfileData(targetProfileId, nextData);
+
+      const currentBeforeSet = get();
+      if (
+        syncEpoch !== myEpoch ||
+        currentBeforeSet.activeProfileId !== targetProfileId ||
+        !currentBeforeSet.nuvioSession ||
+        currentBeforeSet.nuvioSession.user.id !== expectedUserId
+      ) {
+        if (syncEpoch === myEpoch) set({ cloudSyncing: false });
+        return;
+      }
+
       set({
         nuvioSession: watchedRes.session,
         profileData: nextData,
@@ -407,13 +502,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastSyncedAt: Date.now(),
       });
     } catch (err) {
-      set({ cloudSyncing: false });
-      get().pushToast(
-        err instanceof Error
-          ? `Falha ao sincronizar com Nuvio Cloud: ${err.message}`
-          : 'Erro na sincronização com Nuvio Cloud.',
-        'error',
-      );
+      if (syncEpoch === myEpoch) {
+        set({ cloudSyncing: false });
+        get().pushToast(
+          err instanceof Error
+            ? `Falha ao sincronizar com Nuvio Cloud: ${err.message}`
+            : 'Erro na sincronização com Nuvio Cloud.',
+          'error',
+        );
+      }
     }
   },
 
@@ -425,6 +522,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (target.pinEnabled) {
+      const lockTs = target.pinLockedUntil ? Date.parse(target.pinLockedUntil) : 0;
+      if (Number.isFinite(lockTs) && lockTs > Date.now()) {
+        const waitSec = Math.max(1, Math.ceil((lockTs - Date.now()) / 1000));
+        throw new Error(`Perfil temporariamente bloqueado. Tente novamente em ${waitSec}s.`);
+      }
       if (!pin || !/^[0-9]{4}$/.test(pin)) {
         throw new Error('Informe o PIN de 4 dígitos para entrar neste perfil.');
       }
@@ -449,9 +551,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (candidateHash !== target.localPinHash) {
           throw new Error('PIN incorreto.');
         }
+      } else {
+        throw new Error('Conecte-se à internet para validar o PIN deste perfil.');
       }
     }
 
+    ++syncEpoch;
     const data = await loadProfileData(profileId);
     setStoredActiveProfileId(profileId);
     set({
@@ -487,7 +592,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    if (target.pinEnabled && target.localPinHash) {
+    if (target.pinEnabled) {
+      if (!target.localPinHash) {
+        throw new Error('Conecte-se à internet para validar o PIN atual deste perfil.');
+      }
       if (!currentPin || (await hashLocalPin(currentPin)) !== target.localPinHash) {
         throw new Error('PIN atual incorreto.');
       }
@@ -518,7 +626,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    if (target.pinEnabled && target.localPinHash) {
+    if (target.pinEnabled) {
+      if (!target.localPinHash) {
+        throw new Error('Conecte-se à internet para validar o PIN atual deste perfil.');
+      }
       if (!currentPin || (await hashLocalPin(currentPin)) !== target.localPinHash) {
         throw new Error('PIN atual incorreto.');
       }
@@ -651,14 +762,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (state.activeProfileId === profileId) {
+      ++syncEpoch;
       const nextActive = nextProfiles[0];
       const nextData = await loadProfileData(nextActive.id);
       setStoredActiveProfileId(nextActive.id);
       set({
         profiles: nextProfiles,
         activeProfileId: nextActive.id,
+        profileSelectedThisSession: !nextActive.pinEnabled,
         profileData: nextData,
       });
+      if (!nextActive.pinEnabled && get().nuvioSession) {
+        void get().syncCurrentProfileFromCloud();
+      }
     } else {
       set({ profiles: nextProfiles });
     }
@@ -712,19 +828,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       nextAddons.push(nextAddon);
     }
 
+    addonsMutationSeq++;
     const nextData: ProfileData = { ...state.profileData, addons: nextAddons };
     set({ profileData: nextData });
     persistCurrentProfileData(state, nextData);
 
-    const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx) {
-      void pushCloudAddons(state.nuvioSession, pIdx, nextAddons).catch(() => {});
+    const pIdx = getActiveCloudAddonProfileIndex(state);
+    if (pIdx) {
+      runCloudPush(get, set, (session) => pushCloudAddons(session, pIdx, nextAddons));
     }
     return nextAddon;
   },
 
   toggleAddon: async (addonId) => {
     const state = get();
+    addonsMutationSeq++;
     const nextAddons = state.profileData.addons.map((a) =>
       a.id === addonId ? { ...a, enabled: !a.enabled } : a,
     );
@@ -732,22 +850,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ profileData: nextData });
     persistCurrentProfileData(state, nextData);
 
-    const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx) {
-      void pushCloudAddons(state.nuvioSession, pIdx, nextAddons).catch(() => {});
+    const pIdx = getActiveCloudAddonProfileIndex(state);
+    if (pIdx) {
+      runCloudPush(get, set, (session) => pushCloudAddons(session, pIdx, nextAddons));
     }
   },
 
   removeAddon: async (addonId) => {
     const state = get();
+    addonsMutationSeq++;
     const nextAddons = state.profileData.addons.filter((a) => a.id !== addonId);
     const nextData: ProfileData = { ...state.profileData, addons: nextAddons };
     set({ profileData: nextData });
     persistCurrentProfileData(state, nextData);
 
-    const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx) {
-      void pushCloudAddons(state.nuvioSession, pIdx, nextAddons).catch(() => {});
+    const pIdx = getActiveCloudAddonProfileIndex(state);
+    if (pIdx) {
+      runCloudPush(get, set, (session) => pushCloudAddons(session, pIdx, nextAddons));
     }
   },
 
@@ -759,13 +878,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= list.length) return;
     [list[index], list[targetIndex]] = [list[targetIndex], list[index]];
+    addonsMutationSeq++;
     const nextData: ProfileData = { ...state.profileData, addons: list };
     set({ profileData: nextData });
     persistCurrentProfileData(state, nextData);
 
-    const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx) {
-      void pushCloudAddons(state.nuvioSession, pIdx, list).catch(() => {});
+    const pIdx = getActiveCloudAddonProfileIndex(state);
+    if (pIdx) {
+      runCloudPush(get, set, (session) => pushCloudAddons(session, pIdx, list));
     }
   },
 
@@ -806,6 +926,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     let nextWatched = state.profileData.watchedEpisodes;
     if (completed) {
+      watchedMutationSeq++;
       nextWatched = {
         ...nextWatched,
         [videoKey]: true,
@@ -822,18 +943,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistCurrentProfileData(state, nextData);
 
     const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx) {
-      void pushCloudWatchProgress(state.nuvioSession, pIdx, entry).catch(() => {});
+    if (pIdx) {
+      runCloudPush(get, set, (session) => pushCloudWatchProgress(session, pIdx, entry));
       if (completed && !alreadyMarkedWatched) {
-        void pushCloudWatchedItems(state.nuvioSession, pIdx, [
-          {
-            content_id: item.id,
-            content_type: item.type,
-            title: item.episodeTitle || item.name || '',
-            season: item.season,
-            episode: item.episode,
-          },
-        ]).catch(() => {});
+        runCloudPush(get, set, (session) =>
+          pushCloudWatchedItems(session, pIdx, [
+            {
+              content_id: item.id,
+              content_type: item.type,
+              title: item.episodeTitle || item.name || '',
+              season: item.season,
+              episode: item.episode,
+            },
+          ]),
+        );
       }
     }
   },
@@ -849,13 +972,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistCurrentProfileData(state, nextData);
 
     const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx && target) {
-      void deleteCloudWatchProgress(state.nuvioSession, pIdx, target).catch(() => {});
+    if (pIdx && target) {
+      runCloudPush(get, set, (session) => deleteCloudWatchProgress(session, pIdx, target));
     }
   },
 
   toggleEpisodeWatched: async (metaId, videoId, forcedState, metaInfo) => {
     const state = get();
+    watchedMutationSeq++;
     const key = `${metaId}:${videoId}`;
     const seKey =
       metaInfo?.season !== undefined && metaInfo?.episode !== undefined
@@ -880,21 +1004,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistCurrentProfileData(state, nextData);
 
     const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx && nextVal) {
-      void pushCloudWatchedItems(state.nuvioSession, pIdx, [
-        {
-          content_id: metaId,
-          content_type: metaInfo?.type ?? 'series',
-          title: metaInfo?.title ?? '',
-          season: metaInfo?.season,
-          episode: metaInfo?.episode,
-        },
-      ]).catch(() => {});
+    if (pIdx && nextVal) {
+      runCloudPush(get, set, (session) =>
+        pushCloudWatchedItems(session, pIdx, [
+          {
+            content_id: metaId,
+            content_type: metaInfo?.type ?? 'series',
+            title: metaInfo?.title ?? '',
+            season: metaInfo?.season,
+            episode: metaInfo?.episode,
+          },
+        ]),
+      );
     }
   },
 
   markSeasonWatched: async (metaId, episodes, watched) => {
     const state = get();
+    watchedMutationSeq++;
     const nextWatched = { ...state.profileData.watchedEpisodes };
     for (const ep of episodes) {
       const key = `${metaId}:${ep.id}`;
@@ -918,23 +1045,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistCurrentProfileData(state, nextData);
 
     const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx && watched && episodes.length > 0) {
-      void pushCloudWatchedItems(
-        state.nuvioSession,
-        pIdx,
-        episodes.map((ep) => ({
-          content_id: metaId,
-          content_type: 'series',
-          title: ep.title ?? '',
-          season: ep.season,
-          episode: ep.episode,
-        })),
-      ).catch(() => {});
+    if (pIdx && watched && episodes.length > 0) {
+      runCloudPush(get, set, (session) =>
+        pushCloudWatchedItems(
+          session,
+          pIdx,
+          episodes.map((ep) => ({
+            content_id: metaId,
+            content_type: 'series',
+            title: ep.title ?? '',
+            season: ep.season,
+            episode: ep.episode,
+          })),
+        ),
+      );
     }
   },
 
   toggleLibraryItem: async (item) => {
     const state = get();
+    libraryMutationSeq++;
     const exists = state.profileData.library.some((l) => l.id === item.id && l.type === item.type);
     const createdItem: LibraryItem = { ...item, addedAt: Date.now() };
     const nextLibrary = exists
@@ -949,11 +1079,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistCurrentProfileData(state, nextData);
 
     const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx) {
+    if (pIdx) {
       if (exists) {
-        void deleteCloudLibraryItem(state.nuvioSession, pIdx, item.id, item.type).catch(() => {});
+        runCloudPush(get, set, (session) =>
+          deleteCloudLibraryItem(session, pIdx, item.id, item.type),
+        );
       } else {
-        void pushCloudLibraryItem(state.nuvioSession, pIdx, createdItem).catch(() => {});
+        runCloudPush(get, set, (session) => pushCloudLibraryItem(session, pIdx, createdItem));
       }
     }
     return !exists;
@@ -961,6 +1093,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   updateSettings: async (partial) => {
     const state = get();
+    settingsMutationSeq++;
     const nextData: ProfileData = {
       ...state.profileData,
       settings: {
@@ -972,12 +1105,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistCurrentProfileData(state, nextData);
 
     const pIdx = getActiveCloudProfileIndex(state);
-    if (state.nuvioSession && pIdx && partial.torboxApiKey !== undefined) {
+    if (pIdx && partial.torboxApiKey !== undefined) {
       const cleanedKey = partial.torboxApiKey.trim();
       if (cleanedKey) {
-        void pushCloudTorboxCredential(state.nuvioSession, pIdx, cleanedKey).catch(() => {});
+        runCloudPush(get, set, (session) => pushCloudTorboxCredential(session, pIdx, cleanedKey));
       } else {
-        void deleteCloudTorboxCredential(state.nuvioSession, pIdx).catch(() => {});
+        runCloudPush(get, set, (session) => deleteCloudTorboxCredential(session, pIdx));
       }
     }
   },
@@ -1004,13 +1137,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   importBackup: async (payload) => {
+    ++syncEpoch;
+    saveStoredNuvioSession(null);
     const { profiles, activeProfileId } = await restoreBackupPayload(payload);
-    const activeId = activeProfileId ?? profiles[0].id;
+    const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
+    const activeId = activeProfile.id;
+    setStoredActiveProfileId(activeId);
     const data = await loadProfileData(activeId);
     set({
+      nuvioSession: null,
+      lastSyncedAt: null,
+      cloudSyncing: false,
       profiles,
       activeProfileId: activeId,
-      profileSelectedThisSession: true,
+      profileSelectedThisSession: !activeProfile.pinEnabled,
       profileData: data,
     });
   },

@@ -148,18 +148,26 @@ export function DetailsPage() {
     refetchAll,
   } = useAddonStreams(type, streamTargetId);
 
+  const torboxInfoHashesKey = useMemo(() => {
+    const unique = new Set<string>();
+    for (const g of groups) {
+      for (const s of g.streams) {
+        if (!s.url && s.infoHash) {
+          unique.add(s.infoHash.toLowerCase());
+        }
+      }
+    }
+    return Array.from(unique).sort().join(',');
+  }, [groups]);
+
   useEffect(() => {
     const torboxKey = settings.torboxApiKey?.trim();
-    if (!torboxKey) {
+    if (!torboxKey || !torboxInfoHashesKey) {
       setTorboxCachedMap({});
       return;
     }
 
-    const hashes = groups
-      .flatMap((g) => g.streams)
-      .filter((s) => !s.url && Boolean(s.infoHash))
-      .map((s) => s.infoHash!.toLowerCase());
-
+    const hashes = torboxInfoHashesKey.split(',').filter(Boolean);
     if (hashes.length === 0) return;
 
     let cancelled = false;
@@ -175,7 +183,7 @@ export function DetailsPage() {
     return () => {
       cancelled = true;
     };
-  }, [groups, settings.torboxApiKey, cors]);
+  }, [torboxInfoHashesKey, settings.torboxApiKey, cors.enabled, cors.proxyUrl]);
 
   useEffect(() => {
     if ((location.state as { autoFocusStreams?: boolean } | null)?.autoFocusStreams) {

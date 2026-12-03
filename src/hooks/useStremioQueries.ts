@@ -113,16 +113,23 @@ export function useAddonStreams(type: string | undefined, id: string | undefined
     })),
   });
 
+  const groups = useMemo(
+    () =>
+      queries.map((q, idx) => ({
+        addon: streamAddons[idx],
+        streams: q.data?.streams ?? [],
+        error: q.data?.error,
+        isLoading: q.isLoading,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [streamAddons, queries.map((q) => `${q.dataUpdatedAt}-${q.isLoading}-${q.isFetching}`).join('|')],
+  );
+
   return {
     streamAddons,
     isLoading: queries.some((q) => q.isLoading),
     isFetching: queries.some((q) => q.isFetching),
-    groups: queries.map((q, idx) => ({
-      addon: streamAddons[idx],
-      streams: q.data?.streams ?? [],
-      error: q.data?.error,
-      isLoading: q.isLoading,
-    })),
+    groups,
     refetchAll: () => Promise.all(queries.map((q) => q.refetch())),
   };
 }

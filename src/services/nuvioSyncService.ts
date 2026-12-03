@@ -146,7 +146,9 @@ async function supabaseFetch<T>(
       errObj?.message ||
       errObj?.error ||
       `HTTP ${res.status}`;
-    throw new Error(msg);
+    const err = new Error(msg) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
 
   return json as T;
@@ -228,35 +230,60 @@ export async function signUpWithNuvioAccount(
   return { session: null, requiresEmailConfirmation: true };
 }
 
+let inFlightRefreshPromise: Promise<NuvioCloudSession> | null = null;
+let inFlightRefreshToken: string | null = null;
+let sessionUpdateListener: ((session: NuvioCloudSession) => void) | null = null;
+
+export function subscribeNuvioSessionUpdates(
+  listener: ((session: NuvioCloudSession) => void) | null,
+): void {
+  sessionUpdateListener = listener;
+}
+
 export async function ensureFreshNuvioSession(
   session: NuvioCloudSession,
+  force = false,
 ): Promise<NuvioCloudSession> {
-  if (Date.now() < session.expiresAt) {
+  if (!force && Date.now() < session.expiresAt) {
     return session;
   }
 
-  const res = await supabaseFetch<SupabaseAuthTokenResponse>(
-    session.backendUrl,
-    session.anonKey,
-    '/auth/v1/token?grant_type=refresh_token',
-    {
-      method: 'POST',
-      body: JSON.stringify({ refresh_token: session.refreshToken }),
-    },
-  );
+  // Deduplicate concurrent refresh calls sharing the same refreshToken
+  if (inFlightRefreshPromise && inFlightRefreshToken === session.refreshToken) {
+    return inFlightRefreshPromise;
+  }
 
-  const updated: NuvioCloudSession = {
-    ...session,
-    accessToken: res.access_token,
-    refreshToken: res.refresh_token || session.refreshToken,
-    expiresAt: Date.now() + (res.expires_in ?? 3600) * 1000 - 60_000,
-    user: {
-      id: res.user?.id ?? session.user.id,
-      email: res.user?.email ?? session.user.email,
-    },
-  };
-  saveStoredNuvioSession(updated);
-  return updated;
+  inFlightRefreshToken = session.refreshToken;
+  inFlightRefreshPromise = (async () => {
+    const res = await supabaseFetch<SupabaseAuthTokenResponse>(
+      session.backendUrl,
+      session.anonKey,
+      '/auth/v1/token?grant_type=refresh_token',
+      {
+        method: 'POST',
+        body: JSON.stringify({ refresh_token: session.refreshToken }),
+      },
+    );
+
+    const updated: NuvioCloudSession = {
+      ...session,
+      accessToken: res.access_token,
+      refreshToken: res.refresh_token || session.refreshToken,
+      expiresAt: Date.now() + (res.expires_in ?? 3600) * 1000 - 60_000,
+      user: {
+        id: res.user?.id ?? session.user.id,
+        email: res.user?.email ?? session.user.email,
+      },
+    };
+    saveStoredNuvioSession(updated);
+    sessionUpdateListener?.(updated);
+    return updated;
+  })().finally(() => {
+    inFlightRefreshPromise = null;
+    inFlightRefreshToken = null;
+  });
+
+  return inFlightRefreshPromise;
 }
 
 async function authedCall<T>(
@@ -264,15 +291,31 @@ async function authedCall<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<{ data: T; session: NuvioCloudSession }> {
-  const fresh = await ensureFreshNuvioSession(session);
-  const data = await supabaseFetch<T>(fresh.backendUrl, fresh.anonKey, path, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${fresh.accessToken}`,
-      ...(options.headers ?? {}),
-    },
-  });
-  return { data, session: fresh };
+  let fresh = await ensureFreshNuvioSession(session);
+  try {
+    const data = await supabaseFetch<T>(fresh.backendUrl, fresh.anonKey, path, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${fresh.accessToken}`,
+        ...(options.headers ?? {}),
+      },
+    });
+    return { data, session: fresh };
+  } catch (err) {
+    const status = (err as { status?: number } | null)?.status;
+    if (status === 401) {
+      fresh = await ensureFreshNuvioSession(fresh, true);
+      const data = await supabaseFetch<T>(fresh.backendUrl, fresh.anonKey, path, {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${fresh.accessToken}`,
+          ...(options.headers ?? {}),
+        },
+      });
+      return { data, session: fresh };
+    }
+    throw err;
+  }
 }
 
 export async function pullCloudProfiles(session: NuvioCloudSession) {

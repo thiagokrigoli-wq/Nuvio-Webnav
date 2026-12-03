@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, CheckCircle2, Clock, Loader2 } from 'lucide-react';
 import { useAddonStreams, useCorsConfig, useMetaDetail } from '../hooks/useStremioQueries';
@@ -127,6 +127,12 @@ export function WatchPage() {
   } | null>(null);
   const [addonFilter, setAddonFilter] = useState<string>('all');
   const [onlyCompatible, setOnlyCompatible] = useState(false);
+
+  useEffect(() => {
+    setOverrideStream(null);
+    setAddonFilter('all');
+    setOnlyCompatible(false);
+  }, [type, id, seasonNum, episodeNum]);
 
   const canResolveP2p = Boolean(
     settings.torrentServerEnabled || (torboxApiKey?.trim() && cors.enabled),
@@ -510,6 +516,7 @@ export function WatchPage() {
 
   return (
     <VideoPlayer
+      key={`${type}:${id}:${seasonNum ?? ''}:${episodeNum ?? ''}`}
       metaId={id}
       type={type}
       title={meta?.name ?? id}
