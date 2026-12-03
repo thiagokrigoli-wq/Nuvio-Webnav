@@ -222,6 +222,7 @@ export function DetailsPage() {
 
   const handlePlayStream = async (stream: StremioStream) => {
     const resumeTime = getResumeTimeForCurrentTarget();
+    const ownerAddon = groups.find((g) => g.streams.includes(stream));
 
     if (stream.externalUrl && !stream.url) {
       window.open(stream.externalUrl, '_blank', 'noopener,noreferrer');
@@ -290,6 +291,8 @@ export function DetailsPage() {
             state: {
               streamUrl: localHttpUrl,
               streamName: stream.name || stream.description || stream.title || 'Torrent Local',
+              preferredAddonId: ownerAddon?.addon.id,
+              preferredAddonName: ownerAddon?.addon.manifest.name,
               videoId: streamTargetId,
               resumeTime,
               filename: stream.behaviorHints?.filename,
@@ -326,6 +329,8 @@ export function DetailsPage() {
       state: {
         streamUrl: stream.url,
         streamName: stream.name || stream.description || stream.title || 'Stream',
+        preferredAddonId: ownerAddon?.addon.id,
+        preferredAddonName: ownerAddon?.addon.manifest.name,
         videoId: streamTargetId,
         resumeTime,
         filename: stream.behaviorHints?.filename,

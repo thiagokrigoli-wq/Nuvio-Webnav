@@ -19,6 +19,7 @@ interface WatchLocationState {
   videoHash?: string;
   embeddedSubtitles?: StremioSubtitle[];
   preferredAddonId?: string;
+  preferredAddonName?: string;
 }
 
 export function WatchPage() {
@@ -110,7 +111,12 @@ export function WatchPage() {
     settings.torrentServerEnabled || (torboxApiKey?.trim() && cors.enabled),
   );
 
-  const fallbackPlayableStream = useMemo(() => {
+  const savedStreamUrl = navState.streamUrl ?? savedHistoryItem?.streamUrl;
+  const savedStreamName = navState.streamName ?? savedHistoryItem?.streamName;
+  const preferredAddonId = navState.preferredAddonId ?? savedHistoryItem?.addonId;
+  const preferredAddonName = navState.preferredAddonName ?? savedHistoryItem?.addonName;
+
+  const fallbackMatch = useMemo(() => {
     const directCandidates = groups
       .flatMap((g) =>
         g.streams
@@ -119,35 +125,47 @@ export function WatchPage() {
             const parsed = parseStreamMetadata(s);
             const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
             let rank = compat.score * 10;
-            if (navState.preferredAddonId && g.addon.id === navState.preferredAddonId) {
+            const sLabel = s.name || s.description || s.title || '';
+            const matchedByName = Boolean(savedStreamName && sLabel === savedStreamName);
+            if (matchedByName) {
+              rank += 80;
+            }
+            if (preferredAddonId && g.addon.id === preferredAddonId) {
               rank += 25;
             }
             if (parsed.languages.includes('PT-BR')) {
               rank += 4;
             }
-            return { stream: s, compat, rank };
+            return { stream: s, compat, rank, matchedByName };
           }),
       )
       .sort((a, b) => b.rank - a.rank);
 
     if (directCandidates.length === 0) return undefined;
-    return directCandidates.find((c) => c.compat.compatible)?.stream ?? directCandidates[0].stream;
-  }, [groups, failedStreamUrls, canResolveP2p, navState.preferredAddonId]);
+    return directCandidates.find((c) => c.compat.compatible) ?? directCandidates[0];
+  }, [groups, failedStreamUrls, canResolveP2p, preferredAddonId, savedStreamName]);
+
+  const fallbackPlayableStream = fallbackMatch?.stream;
 
   const activeStreamUrl =
-    overrideStream?.url ?? navState.streamUrl ?? fallbackPlayableStream?.url ?? '';
+    overrideStream?.url ?? savedStreamUrl ?? fallbackPlayableStream?.url ?? '';
   const activeStreamName =
     overrideStream?.name ??
-    navState.streamName ??
+    savedStreamName ??
     fallbackPlayableStream?.name ??
     fallbackPlayableStream?.description;
 
-  const activeAddonId = useMemo(() => {
-    if (overrideStream?.addonId) return overrideStream.addonId;
-    if (!activeStreamUrl) return navState.preferredAddonId;
-    const owner = groups.find((g) => g.streams.some((s) => s.url === activeStreamUrl));
-    return owner?.addon.id ?? navState.preferredAddonId;
-  }, [overrideStream?.addonId, activeStreamUrl, groups, navState.preferredAddonId]);
+  const activeAddonOwner = useMemo(() => {
+    if (!activeStreamUrl) return undefined;
+    return groups.find((g) => g.streams.some((s) => s.url === activeStreamUrl))?.addon;
+  }, [activeStreamUrl, groups]);
+
+  const activeAddonId = overrideStream?.addonId ?? activeAddonOwner?.id ?? preferredAddonId;
+  const activeAddonName = activeAddonOwner?.manifest.name ?? preferredAddonName;
+
+  const shouldAutoOpenSwitcher = Boolean(
+    !overrideStream && !savedStreamUrl && !fallbackMatch?.matchedByName && groups.length > 0,
+  );
 
   const handleSwitchStream = async (stream: StremioStream) => {
     const ownerAddon = groups.find((g) => g.streams.includes(stream));
@@ -275,9 +293,12 @@ export function WatchPage() {
       episode={episodeNum}
       episodeTitle={currentVideo?.title || currentVideo?.name}
       videoId={targetVideoId}
+      addonId={activeAddonId}
+      addonName={activeAddonName}
       streamUrl={activeStreamUrl}
       streamName={activeStreamName}
       initialTime={resolvedInitialTime}
+      autoOpenStreamSwitcher={shouldAutoOpenSwitcher}
       embeddedSubtitles={overrideStream?.subtitles ?? navState.embeddedSubtitles}
       subtitleExtra={{
         filename: navState.filename,

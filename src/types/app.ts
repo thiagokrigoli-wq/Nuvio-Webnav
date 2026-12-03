@@ -19,6 +19,8 @@ export interface WatchHistoryItem {
   episode?: number;
   episodeTitle?: string;
   videoId?: string; // e.g. tt1234567:1:2
+  addonId?: string;
+  addonName?: string;
   streamUrl?: string;
   streamName?: string;
   currentTime: number;

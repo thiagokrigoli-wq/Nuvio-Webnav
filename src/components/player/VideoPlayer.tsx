@@ -61,9 +61,12 @@ interface VideoPlayerProps {
   episode?: number;
   episodeTitle?: string;
   videoId?: string;
+  addonId?: string;
+  addonName?: string;
   streamUrl: string;
   streamName?: string;
   initialTime?: number;
+  autoOpenStreamSwitcher?: boolean;
   embeddedSubtitles?: StremioSubtitle[];
   subtitleExtra?: { videoHash?: string; videoSize?: number; filename?: string };
   streamGroups: Array<{
@@ -101,9 +104,12 @@ export function VideoPlayer({
   episode,
   episodeTitle,
   videoId,
+  addonId,
+  addonName,
   streamUrl,
   streamName,
   initialTime = 0,
+  autoOpenStreamSwitcher = false,
   embeddedSubtitles,
   subtitleExtra,
   streamGroups,
@@ -118,11 +124,16 @@ export function VideoPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const hideControlsTimer = useRef<number | null>(null);
-  const currentTimeRef = useRef(0);
+  const currentTimeRef = useRef(initialTime);
   const durationRef = useRef(0);
   const hasAppliedInitialSeekRef = useRef(false);
+  const hasPlaybackProgressedRef = useRef(false);
   const initialTimeRef = useRef(initialTime);
-  initialTimeRef.current = initialTime;
+  if (!hasPlaybackProgressedRef.current) {
+    initialTimeRef.current = initialTime;
+  } else if (currentTimeRef.current > 2) {
+    initialTimeRef.current = currentTimeRef.current;
+  }
   const triedUrlsRef = useRef<Set<string>>(new Set());
   const autoFallbackCountRef = useRef(0);
   const hasStartedPlaybackRef = useRef(false);
@@ -157,8 +168,14 @@ export function VideoPlayer({
   const [nextEpCountdown, setNextEpCountdown] = useState<number | null>(null);
 
   const [showSubMenu, setShowSubMenu] = useState(false);
-  const [showStreamSwitcher, setShowStreamSwitcher] = useState(false);
+  const [showStreamSwitcher, setShowStreamSwitcher] = useState(autoOpenStreamSwitcher);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+
+  useEffect(() => {
+    if (autoOpenStreamSwitcher) {
+      setShowStreamSwitcher(true);
+    }
+  }, [autoOpenStreamSwitcher]);
 
   // Subtitles state
   const { subtitles: addonSubs, isLoading: loadingSubs } = useAddonSubtitles(
@@ -190,6 +207,8 @@ export function VideoPlayer({
       const t = currentTimeRef.current;
       const d = durationRef.current;
       if (!metaId || d <= 0) return;
+      // Never wipe an existing saved resume position with 0 before playback/seek has actually started
+      if (!forceCompleted && !hasPlaybackProgressedRef.current) return;
       void upsertWatchHistory({
         id: metaId,
         type,
@@ -200,6 +219,8 @@ export function VideoPlayer({
         episode,
         episodeTitle,
         videoId,
+        addonId,
+        addonName,
         streamUrl,
         streamName,
         currentTime: forceCompleted ? d : t,
@@ -217,6 +238,8 @@ export function VideoPlayer({
       episode,
       episodeTitle,
       videoId,
+      addonId,
+      addonName,
       streamUrl,
       streamName,
       upsertWatchHistory,
@@ -250,6 +273,7 @@ export function VideoPlayer({
     setNextEpCountdown(null);
     setLoadingStatus('Conectando à fonte...');
     hasAppliedInitialSeekRef.current = false;
+    hasPlaybackProgressedRef.current = false;
     hasStartedPlaybackRef.current = false;
     autoMarkedWatchedRef.current = false;
     triedUrlsRef.current.add(streamUrl);
@@ -266,11 +290,13 @@ export function VideoPlayer({
       const target = initialTimeRef.current;
       if (hasAppliedInitialSeekRef.current || target <= 2) return;
       if (Number.isFinite(video.duration) && target < video.duration - 5) {
+        if (Math.abs(video.currentTime - target) < 3) {
+          hasAppliedInitialSeekRef.current = true;
+          hasPlaybackProgressedRef.current = true;
+          return;
+        }
         setLoadingStatus(`Retomando de ${formatClock(target)}...`);
         video.currentTime = target;
-        if (Math.abs(video.currentTime - target) < 2) {
-          hasAppliedInitialSeekRef.current = true;
-        }
       }
     };
 
@@ -284,6 +310,10 @@ export function VideoPlayer({
       });
     };
 
+    const onLoadedDataEvent = () => {
+      tryApplyInitialSeek();
+    };
+
     const onCanPlay = () => {
       tryApplyInitialSeek();
       setIsInitialLoading(false);
@@ -291,6 +321,7 @@ export function VideoPlayer({
     };
 
     video.addEventListener('loadedmetadata', onLoadedMeta);
+    video.addEventListener('loadeddata', onLoadedDataEvent);
     video.addEventListener('canplay', onCanPlay);
 
     if (isHls && Hls.isSupported()) {
@@ -326,6 +357,7 @@ export function VideoPlayer({
 
     return () => {
       video.removeEventListener('loadedmetadata', onLoadedMeta);
+      video.removeEventListener('loadeddata', onLoadedDataEvent);
       video.removeEventListener('canplay', onCanPlay);
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -659,6 +691,16 @@ export function VideoPlayer({
         }}
         onPlay={() => {
           setPlaying(true);
+          const v = videoRef.current;
+          if (
+            v &&
+            initialTimeRef.current > 2 &&
+            !hasAppliedInitialSeekRef.current &&
+            Number.isFinite(v.duration) &&
+            initialTimeRef.current < v.duration - 5
+          ) {
+            v.currentTime = initialTimeRef.current;
+          }
         }}
         onPlaying={() => {
           setPlaying(true);
@@ -668,6 +710,9 @@ export function VideoPlayer({
           setIsBuffering(false);
           hasStartedPlaybackRef.current = true;
           autoFallbackCountRef.current = 0;
+          if (initialTimeRef.current <= 2 || hasAppliedInitialSeekRef.current) {
+            hasPlaybackProgressedRef.current = true;
+          }
         }}
         onWaiting={() => {
           setIsBuffering(true);
@@ -677,6 +722,15 @@ export function VideoPlayer({
         }}
         onSeeked={() => {
           setIsBuffering(false);
+          const v = videoRef.current;
+          if (
+            v &&
+            initialTimeRef.current > 2 &&
+            Math.abs(v.currentTime - initialTimeRef.current) < 4
+          ) {
+            hasAppliedInitialSeekRef.current = true;
+            hasPlaybackProgressedRef.current = true;
+          }
         }}
         onLoadedData={() => {
           setIsInitialLoading(false);
@@ -689,8 +743,24 @@ export function VideoPlayer({
         onTimeUpdate={() => {
           const v = videoRef.current;
           if (!v) return;
+          if (initialTimeRef.current > 2 && !hasAppliedInitialSeekRef.current) {
+            if (Math.abs(v.currentTime - initialTimeRef.current) < 4) {
+              hasAppliedInitialSeekRef.current = true;
+              hasPlaybackProgressedRef.current = true;
+            } else if (
+              v.readyState >= 1 &&
+              Number.isFinite(v.duration) &&
+              initialTimeRef.current < v.duration - 5
+            ) {
+              v.currentTime = initialTimeRef.current;
+              return;
+            }
+          }
           currentTimeRef.current = v.currentTime;
           setCurrentTime(v.currentTime);
+          if (v.currentTime > 1 && (initialTimeRef.current <= 2 || hasAppliedInitialSeekRef.current)) {
+            hasPlaybackProgressedRef.current = true;
+          }
           if (v.buffered.length > 0) {
             setBufferedEnd(v.buffered.end(v.buffered.length - 1));
           }
@@ -1201,7 +1271,10 @@ export function VideoPlayer({
               value={currentTime}
               onChange={(e) => {
                 const next = Number(e.target.value);
+                hasAppliedInitialSeekRef.current = true;
+                hasPlaybackProgressedRef.current = true;
                 if (videoRef.current) videoRef.current.currentTime = next;
+                currentTimeRef.current = next;
                 setCurrentTime(next);
               }}
               className="relative z-10 w-full accent-violet-500 cursor-pointer h-1.5"

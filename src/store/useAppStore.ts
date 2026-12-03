@@ -362,6 +362,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             name: prev.name !== prev.id ? prev.name : cloudItem.name,
             poster: prev.poster ?? cloudItem.poster,
             background: prev.background ?? cloudItem.background,
+            addonId: prev.addonId,
+            addonName: prev.addonName,
             streamUrl: prev.streamUrl,
             streamName: prev.streamName,
             episodeTitle: prev.episodeTitle,
