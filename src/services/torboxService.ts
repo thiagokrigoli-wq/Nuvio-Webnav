@@ -232,7 +232,7 @@ export async function checkTorboxCachedHashes(
 
 const VIDEO_EXT_REGEX = /\.(mp4|mkv|webm|mov|m4v|avi|ts)$/i;
 
-function selectBestTorrentFile(
+export function selectBestTorrentFile(
   files: TorboxTorrentFile[],
   stream: StremioStream,
   season?: number,

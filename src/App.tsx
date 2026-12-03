@@ -1,18 +1,45 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAppStore } from './store/useAppStore';
 import { consumeInfuseCallbackFromLocation } from './utils/infuseCallback';
 import { AppShell } from './components/layout/AppShell';
-import { ProfilesPage } from './pages/ProfilesPage';
-import { HomePage } from './pages/HomePage';
-import { DiscoverPage } from './pages/DiscoverPage';
-import { SearchPage } from './pages/SearchPage';
-import { LibraryPage } from './pages/LibraryPage';
-import { AddonsPage } from './pages/AddonsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { DetailsPage } from './pages/DetailsPage';
-import { WatchPage } from './pages/WatchPage';
+
+const ProfilesPage = lazy(() =>
+  import('./pages/ProfilesPage').then((m) => ({ default: m.ProfilesPage })),
+);
+const HomePage = lazy(() =>
+  import('./pages/HomePage').then((m) => ({ default: m.HomePage })),
+);
+const DiscoverPage = lazy(() =>
+  import('./pages/DiscoverPage').then((m) => ({ default: m.DiscoverPage })),
+);
+const SearchPage = lazy(() =>
+  import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })),
+);
+const LibraryPage = lazy(() =>
+  import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })),
+);
+const AddonsPage = lazy(() =>
+  import('./pages/AddonsPage').then((m) => ({ default: m.AddonsPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const DetailsPage = lazy(() =>
+  import('./pages/DetailsPage').then((m) => ({ default: m.DetailsPage })),
+);
+const WatchPage = lazy(() =>
+  import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })),
+);
+
+function RouteFallback() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center">
+      <div className="w-8 h-8 rounded-full border-2 border-white/15 border-t-violet-400 border-r-cyan-400 animate-spin" />
+    </div>
+  );
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -106,24 +133,30 @@ function AppContent() {
   }
 
   if (!profileSelectedThisSession) {
-    return <ProfilesPage />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <ProfilesPage />
+      </Suspense>
+    );
   }
 
   return (
     <AppShell>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/discover" element={<DiscoverPage />} />
-        <Route path="/search" element={<SearchPage />} />
-        <Route path="/library" element={<LibraryPage />} />
-        <Route path="/addons" element={<AddonsPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/profiles" element={<ProfilesPage />} />
-        <Route path="/details/:type/:id" element={<DetailsPage />} />
-        <Route path="/watch/:type/:id" element={<WatchPage />} />
-        <Route path="/watch/:type/:id/:season/:episode" element={<WatchPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/discover" element={<DiscoverPage />} />
+          <Route path="/search" element={<SearchPage />} />
+          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/addons" element={<AddonsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/profiles" element={<ProfilesPage />} />
+          <Route path="/details/:type/:id" element={<DetailsPage />} />
+          <Route path="/watch/:type/:id" element={<WatchPage />} />
+          <Route path="/watch/:type/:id/:season/:episode" element={<WatchPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </AppShell>
   );
 }

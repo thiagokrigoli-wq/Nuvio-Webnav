@@ -55,22 +55,35 @@ export function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const CLOUDFLARE_WORKER_SNIPPET = `export default {
-  async fetch(request) {
+  async fetch(request, env = {}) {
+    const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim().replace(/\\/$/, '')).filter(Boolean);
+    const origin = (request.headers.get('Origin') || '').replace(/\\/$/, '');
+    let refOrigin = '';
+    try { const r = request.headers.get('Referer'); if (r) refOrigin = new URL(r).origin.replace(/\\/$/, ''); } catch {}
+    const caller = origin || refOrigin;
+    const okOrigin = allowed.length === 0 || (Boolean(caller) && allowed.includes(caller));
     const reqHdrs = request.headers.get('Access-Control-Request-Headers');
     const cors = {
-      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Origin': allowed.length > 0 ? (okOrigin ? caller : 'null') : '*',
       'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': reqHdrs || 'Authorization, Content-Type, Range, If-Range, Accept, X-Requested-With',
+      'Access-Control-Allow-Headers': reqHdrs || 'Authorization, Content-Type, Range, If-Range, Accept, X-Requested-With, X-Proxy-Token',
       'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
       'Access-Control-Max-Age': '86400',
+      ...(allowed.length > 0 ? { Vary: 'Origin' } : {}),
     };
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    const target = new URL(request.url).searchParams.get('url');
+    if (request.method === 'OPTIONS') return new Response(null, { status: okOrigin ? 204 : 403, headers: cors });
+    if (!okOrigin) return new Response(JSON.stringify({ ok: false, error: 'Origin not allowed' }), { status: 403, headers: { ...cors, 'Content-Type': 'application/json' } });
+    const reqUrl = new URL(request.url);
+    const token = String(env.PROXY_TOKEN || '').trim();
+    if (token && (request.headers.get('x-proxy-token') || reqUrl.searchParams.get('token') || '') !== token) {
+      return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), { status: 401, headers: { ...cors, 'Content-Type': 'application/json' } });
+    }
+    const target = reqUrl.searchParams.get('url');
     if (!target) return new Response(JSON.stringify({ ok: false, error: 'Use ?url=https://...' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } });
     const headers = new Headers();
     for (const [k, v] of request.headers.entries()) {
       const l = k.toLowerCase();
-      if (l === 'host' || l === 'origin' || l === 'referer' || l.startsWith('cf-') || l.startsWith('x-forwarded-')) continue;
+      if (l === 'host' || l === 'origin' || l === 'referer' || l === 'x-proxy-token' || l.startsWith('cf-') || l.startsWith('x-forwarded-')) continue;
       headers.set(k, v);
     }
     const init = { method: request.method, headers, redirect: 'follow' };

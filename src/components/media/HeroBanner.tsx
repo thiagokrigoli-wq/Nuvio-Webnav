@@ -33,6 +33,23 @@ export function HeroBanner({
   const current = featured[index];
   const { data: fullMeta } = useMetaDetail(current?.type, current?.id);
 
+  const [bgFailed, setBgFailed] = useState(false);
+  const [posterFallbackFailed, setPosterFallbackFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  const displayMeta = fullMeta ?? current;
+  const primaryBackdrop = displayMeta?.background || displayMeta?.poster;
+  const fallbackPoster =
+    displayMeta?.background && displayMeta?.poster && displayMeta.poster !== displayMeta.background
+      ? displayMeta.poster
+      : undefined;
+
+  useEffect(() => {
+    setBgFailed(false);
+    setPosterFallbackFailed(false);
+    setLogoFailed(false);
+  }, [current?.id, primaryBackdrop, displayMeta?.logo]);
+
   if (!current) {
     if (!isLoading) return null;
     return (
@@ -40,8 +57,11 @@ export function HeroBanner({
     );
   }
 
-  const displayMeta = fullMeta ?? current;
-  const backdrop = displayMeta.background || displayMeta.poster;
+  const activeBackdrop = !bgFailed
+    ? primaryBackdrop
+    : !posterFallbackFailed
+      ? fallbackPoster
+      : undefined;
   const year = displayMeta.releaseInfo || displayMeta.year;
 
   return (
@@ -53,12 +73,16 @@ export function HeroBanner({
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.7 }}
-          className="absolute inset-0"
+          className="absolute inset-0 bg-gradient-to-br from-violet-950/35 via-[#121216] to-cyan-950/25"
         >
-          {backdrop && (
+          {activeBackdrop && (
             <img
-              src={backdrop}
+              src={activeBackdrop}
               alt={displayMeta.name}
+              onError={() => {
+                if (!bgFailed) setBgFailed(true);
+                else setPosterFallbackFailed(true);
+              }}
               className="w-full h-full object-cover object-center"
             />
           )}
@@ -70,10 +94,11 @@ export function HeroBanner({
 
       {/* Content */}
       <div className="relative z-10 h-full flex flex-col justify-end px-5 sm:px-10 pb-10 sm:pb-14 max-w-3xl">
-        {displayMeta.logo ? (
+        {displayMeta.logo && !logoFailed ? (
           <img
             src={displayMeta.logo}
             alt={displayMeta.name}
+            onError={() => setLogoFailed(true)}
             className="max-h-20 sm:max-h-28 w-auto object-contain object-left mb-4 drop-shadow-2xl"
           />
         ) : (

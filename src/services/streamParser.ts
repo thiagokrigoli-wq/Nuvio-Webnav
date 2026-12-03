@@ -86,7 +86,7 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   }
 
   let seeders: number | undefined;
-  const seedMatch = combined.match(/(?:👤|seed(?:er)?s?[:\s]*)(\d+)/i);
+  const seedMatch = combined.match(/(?:👤\s*|seed(?:er)?s?[:\s]*)(\d+)/i);
   if (seedMatch) {
     seeders = Number(seedMatch[1]);
   }

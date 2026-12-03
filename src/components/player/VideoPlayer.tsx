@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import {
   ArrowLeft,
   Copy,
@@ -304,6 +304,7 @@ export function VideoPlayer({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !streamUrl) return;
+    let cancelled = false;
 
     setMediaError(null);
     setMediaErrorDetail(null);
@@ -366,49 +367,67 @@ export function VideoPlayer({
     video.addEventListener('loadeddata', onLoadedDataEvent);
     video.addEventListener('canplay', onCanPlay);
 
-    if (isHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        xhrSetup: shouldProxy
-          ? (xhr, reqUrl) => {
-              const proxyOrigin = new URL(effectiveUrl).origin;
-              if (reqUrl.startsWith(proxyOrigin) && !reqUrl.includes('url=')) {
-                const relPath = reqUrl.slice(proxyOrigin.length);
-                const resolvedTarget = new URL(relPath, streamUrl).toString();
-                xhr.open('GET', applyCorsProxy(resolvedTarget, activeCors), true);
+    const supportsNativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
+    if (isHls && (shouldProxy || !supportsNativeHls)) {
+      void (async () => {
+        try {
+          const { default: Hls } = await import('hls.js');
+          if (cancelled) return;
+          if (!Hls.isSupported()) {
+            video.src = effectiveUrl;
+            video.load();
+            return;
+          }
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            xhrSetup: shouldProxy
+              ? (xhr, reqUrl) => {
+                  const proxyOrigin = new URL(effectiveUrl).origin;
+                  if (reqUrl.startsWith(proxyOrigin) && !reqUrl.includes('url=')) {
+                    const relPath = reqUrl.slice(proxyOrigin.length);
+                    const resolvedTarget = new URL(relPath, streamUrl).toString();
+                    xhr.open('GET', applyCorsProxy(resolvedTarget, activeCors), true);
+                  }
+                }
+              : undefined,
+          });
+          hlsRef.current = hls;
+          hls.loadSource(effectiveUrl);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (data.fatal) {
+              const latestCors = corsRef.current;
+              if (!useProxyForStream && latestCors.enabled && latestCors.proxyUrl.trim()) {
+                setUseProxyForStream(true);
+                return;
               }
+              const detailText = `HLS ${data.details || 'FATAL_ERROR'}`;
+              if (tryAutoFallbackRef.current(detailText)) {
+                return;
+              }
+              setIsInitialLoading(false);
+              setIsBuffering(false);
+              setMediaErrorDetail(detailText);
+              setMediaError(
+                'Não foi possível carregar este stream HLS no navegador (bloqueio de CORS ou link expirado).',
+              );
             }
-          : undefined,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(effectiveUrl);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          const latestCors = corsRef.current;
-          if (!useProxyForStream && latestCors.enabled && latestCors.proxyUrl.trim()) {
-            setUseProxyForStream(true);
-            return;
+          });
+        } catch {
+          if (!cancelled) {
+            video.src = effectiveUrl;
+            video.load();
           }
-          const detailText = `HLS ${data.details || 'FATAL_ERROR'}`;
-          if (tryAutoFallbackRef.current(detailText)) {
-            return;
-          }
-          setIsInitialLoading(false);
-          setIsBuffering(false);
-          setMediaErrorDetail(detailText);
-          setMediaError(
-            'Não foi possível carregar este stream HLS no navegador (bloqueio de CORS ou link expirado).',
-          );
         }
-      });
+      })();
     } else {
       video.src = effectiveUrl;
       video.load();
     }
 
     return () => {
+      cancelled = true;
       video.removeEventListener('loadedmetadata', onLoadedMeta);
       video.removeEventListener('loadeddata', onLoadedDataEvent);
       video.removeEventListener('canplay', onCanPlay);
