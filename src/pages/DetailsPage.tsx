@@ -335,6 +335,11 @@ export function DetailsPage() {
     });
   };
 
+  const allStreamsTotal = useMemo(
+    () => groups.reduce((acc, g) => acc + g.streams.length, 0),
+    [groups],
+  );
+
   const visibleGroups =
     addonFilter === 'all' ? groups : groups.filter((g) => g.addon.id === addonFilter);
 
@@ -715,36 +720,6 @@ export function DetailsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {streamAddons.length > 1 && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setAddonFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                      addonFilter === 'all'
-                        ? 'bg-violet-600 text-white'
-                        : 'bg-[#121216] border border-white/10 text-zinc-300'
-                    }`}
-                  >
-                    Todos
-                  </button>
-                  {streamAddons.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => setAddonFilter(a.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                        addonFilter === a.id
-                          ? 'bg-violet-600 text-white'
-                          : 'bg-[#121216] border border-white/10 text-zinc-300'
-                      }`}
-                    >
-                      {a.manifest.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
               <button
                 type="button"
                 onClick={() => setOnlyCompatible((v) => !v)}
@@ -768,6 +743,39 @@ export function DetailsPage() {
               </button>
             </div>
           </div>
+
+          {/* Dedicated Addon Selector Bar */}
+          {streamAddons.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={() => setAddonFilter('all')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+                  addonFilter === 'all'
+                    ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/20'
+                    : 'bg-[#121216] border border-white/10 text-zinc-300 hover:text-white'
+                }`}
+              >
+                Todos ({allStreamsTotal})
+              </button>
+              {groups.map((g) => (
+                <button
+                  key={g.addon.id}
+                  type="button"
+                  onClick={() => setAddonFilter(g.addon.id)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+                    addonFilter === g.addon.id
+                      ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/20'
+                      : 'bg-[#121216] border border-white/10 text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  <span>{g.addon.manifest.name}</span>
+                  <span className="opacity-75">({g.streams.length})</span>
+                  {g.isLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+                </button>
+              ))}
+            </div>
+          )}
 
           {streamAddons.length === 0 ? (
             <div className="nv-surface rounded-2xl p-8 text-center space-y-3">

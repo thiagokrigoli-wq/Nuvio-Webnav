@@ -1,7 +1,11 @@
-import { X, Check, Loader2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { X, Check, Loader2, CheckCircle2 } from 'lucide-react';
 import type { StremioStream } from '../../types/stremio';
 import type { InstalledAddon } from '../../types/app';
-import { parseStreamMetadata } from '../../services/streamParser';
+import {
+  evaluateStreamCompatibility,
+  parseStreamMetadata,
+} from '../../services/streamParser';
 import { Badge } from '../ui/Toast';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -24,20 +28,65 @@ export function StreamSwitcher({
   currentStreamUrl,
   onSelectStream,
 }: StreamSwitcherProps) {
-  const torboxEnabled = useAppStore((s) => Boolean(s.profileData.settings.torboxApiKey?.trim()));
+  const settings = useAppStore((s) => s.profileData.settings);
+  const torboxEnabled = Boolean(settings.torboxApiKey?.trim());
+  const canResolveP2p = Boolean(
+    settings.torrentServerEnabled || (torboxEnabled && settings.corsProxyEnabled),
+  );
+
+  const [selectedAddonId, setSelectedAddonId] = useState<string>('all');
+  const [onlyCompatible, setOnlyCompatible] = useState(false);
+
+  const addonCounts = useMemo(
+    () =>
+      groups.map((g) => ({
+        id: g.addon.id,
+        name: g.addon.manifest.name,
+        isLoading: g.isLoading,
+        count: g.streams.filter((s) => Boolean(s.url || (torboxEnabled && s.infoHash))).length,
+      })),
+    [groups, torboxEnabled],
+  );
+
+  const allItems = useMemo(() => {
+    const filteredGroups =
+      selectedAddonId === 'all'
+        ? groups
+        : groups.filter((g) => g.addon.id === selectedAddonId);
+
+    const mapped = filteredGroups.flatMap((g) =>
+      g.streams
+        .filter((s) => Boolean(s.url || (torboxEnabled && s.infoHash)))
+        .map((s) => {
+          const parsed = parseStreamMetadata(s);
+          const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
+          return {
+            addonId: g.addon.id,
+            addonName: g.addon.manifest.name,
+            stream: s,
+            parsed,
+            compat,
+          };
+        }),
+    );
+
+    mapped.sort((a, b) => Number(b.compat.compatible) - Number(a.compat.compatible));
+    return mapped;
+  }, [groups, selectedAddonId, torboxEnabled, canResolveP2p]);
+
   if (!open) return null;
 
   const isLoading = groups.some((g) => g.isLoading);
-  const items = groups.flatMap((g) =>
-    g.streams
-      .filter((s) => Boolean(s.url || (torboxEnabled && s.infoHash)))
-      .map((s) => ({ addonName: g.addon.manifest.name, stream: s })),
-  );
+  const totalCount = addonCounts.reduce((acc, a) => acc + a.count, 0);
+  const compatibleCount = allItems.filter((i) => i.compat.compatible).length;
+  const visibleItems = onlyCompatible
+    ? allItems.filter((i) => i.compat.compatible)
+    : allItems;
 
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-20 right-4 z-40 w-[340px] sm:w-[420px] max-h-[65vh] rounded-2xl nv-glass shadow-2xl flex flex-col overflow-hidden"
+      className="absolute bottom-20 right-3 left-3 sm:left-auto sm:right-4 z-40 sm:w-[440px] max-h-[72vh] rounded-2xl nv-glass shadow-2xl flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
         <h3 className="text-sm font-semibold text-white">Trocar Fonte de Stream</h3>
@@ -50,23 +99,68 @@ export function StreamSwitcher({
         </button>
       </div>
 
+      {/* Addon Selector Tabs + Compatibility Filter */}
+      <div className="px-3 py-2.5 border-b border-white/10 space-y-2 bg-black/25">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setSelectedAddonId('all')}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 transition-colors ${
+              selectedAddonId === 'all'
+                ? 'bg-violet-600 text-white'
+                : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+            }`}
+          >
+            Todos ({totalCount})
+          </button>
+          {addonCounts.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setSelectedAddonId(a.id)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 transition-colors ${
+                selectedAddonId === a.id
+                  ? 'bg-violet-600 text-white'
+                  : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+              }`}
+            >
+              <span>{a.name}</span>
+              <span className="opacity-75">({a.count})</span>
+              {a.isLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setOnlyCompatible((v) => !v)}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+            onlyCompatible
+              ? 'bg-emerald-500/20 border-emerald-500/45 text-emerald-200'
+              : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white'
+          }`}
+        >
+          <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+          Apenas compatíveis ({compatibleCount})
+        </button>
+      </div>
+
       <div className="p-3 overflow-y-auto space-y-2">
-        {isLoading && items.length === 0 ? (
+        {isLoading && visibleItems.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-zinc-400">
             <Loader2 className="w-4 h-4 animate-spin text-violet-400" />
             Carregando streams...
           </div>
-        ) : items.length === 0 ? (
+        ) : visibleItems.length === 0 ? (
           <p className="text-xs text-zinc-400 text-center py-6">
-            Nenhum stream alternativo encontrado.
+            Nenhum stream encontrado para este filtro/addon.
           </p>
         ) : (
-          items.map(({ addonName, stream }, idx) => {
-            const parsed = parseStreamMetadata(stream);
+          visibleItems.map(({ addonId, addonName, stream, parsed, compat }, idx) => {
             const active = stream.url === currentStreamUrl;
             return (
               <button
-                key={`${addonName}-${idx}-${stream.url}`}
+                key={`${addonId}-${idx}-${stream.url || stream.infoHash || idx}`}
                 type="button"
                 onClick={() => {
                   onSelectStream(stream);
@@ -100,6 +194,11 @@ export function StreamSwitcher({
                     >
                       {parsed.fileExtension}
                     </Badge>
+                  )}
+                  {compat.compatible ? (
+                    <Badge variant="emerald">Compatível</Badge>
+                  ) : (
+                    compat.reason && <Badge variant="amber">{compat.reason}</Badge>
                   )}
                   {parsed.resolution && <Badge variant="cyan">{parsed.resolution}</Badge>}
                   {parsed.hdr && <Badge variant="amber">{parsed.hdr}</Badge>}
