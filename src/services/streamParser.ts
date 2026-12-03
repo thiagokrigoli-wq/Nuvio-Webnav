@@ -13,6 +13,19 @@ const LANGUAGE_PATTERNS: Array<{ regex: RegExp; label: string }> = [
   { regex: /\b(fre|fra|french)\b/i, label: 'FRA' },
 ];
 
+export function isHlsStreamUrl(url: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (/\.m3u8$/i.test(parsed.pathname)) return true;
+    const fmt = parsed.searchParams.get('format') || parsed.searchParams.get('type');
+    if (fmt && /^m3u8$/i.test(fmt)) return true;
+  } catch {
+    // Ignore invalid URL syntax
+  }
+  return /\.m3u8(\?|$|#)/i.test(url);
+}
+
 export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   const rawName = (stream.name ?? '').trim();
   const rawDesc = (stream.description ?? stream.title ?? '').trim();
@@ -47,11 +60,11 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   const isUncachedDebrid = /\[(?:tb|rd|ad|pm|dl)\s*download\]|⏳/i.test(combined);
 
   let debridService: string | undefined;
-  if (/\[rd\+\]|\b(rd\+|real-?debrid)\b/i.test(combined)) debridService = 'RD+';
-  else if (/\[ad\+\]|\b(ad\+|all-?debrid)\b/i.test(combined)) debridService = 'AD+';
-  else if (/\[tb\+\]|\btb\+/i.test(combined)) debridService = 'TB+';
-  else if (/\[pm\+\]|\b(pm\+|premiumize)\b/i.test(combined)) debridService = 'PM+';
-  else if (/\[dl\+\]|\b(dl\+|debrid-?link)\b/i.test(combined)) debridService = 'DL+';
+  if (/\[rd\+\]|(?:^|\s)rd\+(?=\s|$)|\breal-?debrid\b/i.test(combined)) debridService = 'RD+';
+  else if (/\[ad\+\]|(?:^|\s)ad\+(?=\s|$)|\ball-?debrid\b/i.test(combined)) debridService = 'AD+';
+  else if (/\[tb\+\]|(?:^|\s)tb\+(?=\s|$)|\btorbox\b/i.test(combined)) debridService = 'TB+';
+  else if (/\[pm\+\]|(?:^|\s)pm\+(?=\s|$)|\bpremiumize\b/i.test(combined)) debridService = 'PM+';
+  else if (/\[dl\+\]|(?:^|\s)dl\+(?=\s|$)|\bdebrid-?link\b/i.test(combined)) debridService = 'DL+';
 
   const isCached = Boolean(
     !isUncachedDebrid &&
@@ -89,16 +102,27 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   if (/🇺🇸|🇬🇧/.test(combined) && !languages.includes('ENG')) languages.push('ENG');
 
   const url = stream.url ?? '';
-  const isHls = /\.m3u8(\?|$)/i.test(url) || /m3u8/i.test(url);
-  const isMagnetOrInfoHash = Boolean(stream.infoHash && !stream.url);
+  const isHls = isHlsStreamUrl(url);
+  const isMagnetOrInfoHash = Boolean(
+    (stream.infoHash && !stream.url) || url.startsWith('magnet:'),
+  );
   const isDirectPlayable = Boolean(url && /^https?:\/\//i.test(url) && !stream.behaviorHints?.notWebReady);
 
   let fileExtension: string | undefined;
-  const extSource = `${stream.behaviorHints?.filename ?? ''} ${url} ${rawDesc} ${rawName}`;
   if (isHls) {
     fileExtension = 'HLS';
   } else {
-    const extMatch = extSource.match(/\.(mp4|mkv|webm|avi|mov|m4v|ts)(?=[\s?&#"')\]]|$)/i);
+    const extRegex = /\.(mp4|mkv|webm|avi|mov|m4v|ts)(?=[\s?&#"')\]]|$)/i;
+    let urlPath = url;
+    try {
+      urlPath = new URL(url).pathname;
+    } catch {
+      // Keep raw URL
+    }
+    const extMatch =
+      urlPath.match(extRegex) ??
+      (stream.behaviorHints?.filename ?? '').match(extRegex) ??
+      `${rawDesc} ${rawName}`.match(extRegex);
     if (extMatch) {
       const ext = extMatch[1].toUpperCase();
       fileExtension = ext === 'M4V' ? 'MP4' : ext;
@@ -167,6 +191,15 @@ export function evaluateStreamCompatibility(
   parsed: ParsedStreamInfo,
   canResolveP2p = false,
 ): StreamCompatibilityResult {
+  if (stream.url?.startsWith('magnet:')) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'Link Magnet (App Torrent)',
+    };
+  }
+
   if (!stream.url && !stream.externalUrl) {
     if (!stream.infoHash || !canResolveP2p) {
       return { compatible: false, level: 'incompatible', score: 0, reason: 'Torrent P2P' };

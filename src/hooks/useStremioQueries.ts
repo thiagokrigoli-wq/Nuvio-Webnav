@@ -33,7 +33,16 @@ export function useAddonCatalog(
 ) {
   const cors = useCorsConfig();
   return useQuery({
-    queryKey: ['catalog', addon?.id, type, catalogId, extra, cors.enabled, cors.proxyUrl],
+    queryKey: [
+      'catalog',
+      addon?.id,
+      addon?.transportUrl,
+      type,
+      catalogId,
+      extra,
+      cors.enabled,
+      cors.proxyUrl,
+    ],
     queryFn: ({ signal }) => fetchCatalog(addon!, type, catalogId, extra, cors, signal),
     enabled: Boolean(addon && addon.enabled && enabled),
     staleTime: 1000 * 60 * 10,
@@ -53,16 +62,25 @@ export function useMetaDetail(type: string | undefined, id: string | undefined) 
   );
 
   return useQuery<StremioMetaDetail>({
-    queryKey: ['meta', type, id, metaAddons.map((a) => a.id), cors.enabled, cors.proxyUrl],
+    queryKey: [
+      'meta',
+      type,
+      id,
+      metaAddons.map((a) => `${a.id}:${a.transportUrl}`),
+      cors.enabled,
+      cors.proxyUrl,
+    ],
     enabled: Boolean(type && id && metaAddons.length > 0),
     staleTime: 1000 * 60 * 30,
     queryFn: async ({ signal }) => {
       let lastError: unknown = null;
       for (const addon of metaAddons) {
+        if (signal.aborted) break;
         try {
           const res = await fetchMeta(addon, type!, id!, cors, signal);
           if (res?.meta) return res.meta;
         } catch (err) {
+          if (signal.aborted) throw err;
           lastError = err;
         }
       }
@@ -91,21 +109,13 @@ export function useAddonStreams(type: string | undefined, id: string | undefined
 
   const queries = useQueries({
     queries: streamAddons.map((addon) => ({
-      queryKey: ['streams', addon.id, type, id, cors.enabled, cors.proxyUrl],
+      queryKey: ['streams', addon.id, addon.transportUrl, type, id, cors.enabled, cors.proxyUrl],
       queryFn: async ({ signal }: { signal: AbortSignal }): Promise<AddonStreamGroup> => {
-        try {
-          const res = await fetchStreams(addon, type!, id!, cors, signal);
-          return {
-            addon,
-            streams: Array.isArray(res?.streams) ? res.streams : [],
-          };
-        } catch (err) {
-          return {
-            addon,
-            streams: [],
-            error: err instanceof Error ? err.message : 'Falha ao buscar streams',
-          };
-        }
+        const res = await fetchStreams(addon, type!, id!, cors, signal);
+        return {
+          addon,
+          streams: Array.isArray(res?.streams) ? res.streams : [],
+        };
       },
       enabled: Boolean(type && id),
       staleTime: 1000 * 60 * 3,
@@ -118,11 +128,14 @@ export function useAddonStreams(type: string | undefined, id: string | undefined
       queries.map((q, idx) => ({
         addon: streamAddons[idx],
         streams: q.data?.streams ?? [],
-        error: q.data?.error,
+        error: q.error instanceof Error ? q.error.message : undefined,
         isLoading: q.isLoading,
       })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [streamAddons, queries.map((q) => `${q.dataUpdatedAt}-${q.isLoading}-${q.isFetching}`).join('|')],
+    [
+      streamAddons,
+      queries.map((q) => `${q.dataUpdatedAt}-${q.errorUpdatedAt}-${q.isLoading}-${q.isFetching}`).join('|'),
+    ],
   );
 
   return {
@@ -157,21 +170,29 @@ export function useAddonSubtitles(
 
   const queries = useQueries({
     queries: subtitleAddons.map((addon) => ({
-      queryKey: ['subtitles', addon.id, type, id, extra?.filename, cors.enabled, cors.proxyUrl],
+      queryKey: [
+        'subtitles',
+        addon.id,
+        addon.transportUrl,
+        type,
+        id,
+        extra?.filename,
+        extra?.videoHash,
+        extra?.videoSize,
+        cors.enabled,
+        cors.proxyUrl,
+      ],
       queryFn: async ({ signal }: { signal: AbortSignal }): Promise<AddonSubtitleResult[]> => {
-        try {
-          const res = await fetchSubtitles(addon, type!, id!, extra, cors, signal);
-          return (res?.subtitles ?? []).map((sub) => ({
-            ...sub,
-            addonName: addon.manifest.name,
-            addonId: addon.id,
-          }));
-        } catch {
-          return [];
-        }
+        const res = await fetchSubtitles(addon, type!, id!, extra, cors, signal);
+        return (res?.subtitles ?? []).map((sub) => ({
+          ...sub,
+          addonName: addon.manifest.name,
+          addonId: addon.id,
+        }));
       },
       enabled: Boolean(type && id),
       staleTime: 1000 * 60 * 10,
+      retry: 1,
     })),
   });
 
@@ -212,7 +233,16 @@ export function useUnifiedSearch(queryText: string) {
 
   const queries = useQueries({
     queries: searchTargets.map((target) => ({
-      queryKey: ['search', target.addon.id, target.type, target.catalogId, trimmed, cors.enabled, cors.proxyUrl],
+      queryKey: [
+        'search',
+        target.addon.id,
+        target.addon.transportUrl,
+        target.type,
+        target.catalogId,
+        trimmed,
+        cors.enabled,
+        cors.proxyUrl,
+      ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         fetchCatalog(target.addon, target.type, target.catalogId, { search: trimmed }, cors, signal),
       enabled: trimmed.length >= 2,
@@ -270,8 +300,13 @@ export function useBrowsableCatalogs() {
     for (const addon of addons) {
       if (!addon.enabled) continue;
       for (const cat of addon.manifest.catalogs ?? []) {
+        if (!addonSupportsResource(addon, 'catalog', cat.type)) continue;
         // Skip catalogs that strictly require search/other required extras without default browse
-        if (catalogRequiresExtra(cat, 'search')) continue;
+        const hasRequiredExtra =
+          catalogRequiresExtra(cat, 'search') ||
+          Boolean(cat.extra?.some((e) => e.isRequired)) ||
+          Boolean(cat.extraRequired && cat.extraRequired.length > 0);
+        if (hasRequiredExtra) continue;
         const genreExtra = cat.extra?.find((e) => e.name === 'genre');
         list.push({
           addon,

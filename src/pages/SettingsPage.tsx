@@ -56,15 +56,17 @@ export function SettingsPage() {
 
   const CLOUDFLARE_WORKER_SNIPPET = `export default {
   async fetch(request) {
+    const reqHdrs = request.headers.get('Access-Control-Request-Headers');
     const cors = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': '*',
+      'Access-Control-Allow-Headers': reqHdrs || 'Authorization, Content-Type, Range, If-Range, Accept, X-Requested-With',
+      'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
       'Access-Control-Max-Age': '86400',
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const target = new URL(request.url).searchParams.get('url');
-    if (!target) return new Response('Use ?url=https://...', { status: 200, headers: cors });
+    if (!target) return new Response(JSON.stringify({ ok: false, error: 'Use ?url=https://...' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } });
     const headers = new Headers();
     for (const [k, v] of request.headers.entries()) {
       const l = k.toLowerCase();
@@ -73,10 +75,16 @@ export function SettingsPage() {
     }
     const init = { method: request.method, headers, redirect: 'follow' };
     if (request.method !== 'GET' && request.method !== 'HEAD') init.body = request.body;
-    const up = await fetch(target, init);
-    const respHeaders = new Headers(up.headers);
-    Object.entries(cors).forEach(([k, v]) => respHeaders.set(k, v));
-    return new Response(up.body, { status: up.status, statusText: up.statusText, headers: respHeaders });
+    try {
+      const up = await fetch(target, init);
+      const respHeaders = new Headers(up.headers);
+      respHeaders.delete('access-control-allow-credentials');
+      respHeaders.delete('set-cookie');
+      Object.entries(cors).forEach(([k, v]) => respHeaders.set(k, v));
+      return new Response(up.body, { status: up.status, statusText: up.statusText, headers: respHeaders });
+    } catch (e) {
+      return new Response(JSON.stringify({ ok: false, error: String(e) }), { status: 502, headers: { ...cors, 'Content-Type': 'application/json' } });
+    }
   },
 };`;
 

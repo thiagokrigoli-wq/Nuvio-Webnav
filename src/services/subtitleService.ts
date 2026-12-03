@@ -24,16 +24,16 @@ function parseTimestampToSeconds(ts: string): number {
 }
 
 function formatVttTime(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const hrs = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  const secs = Math.floor(safe % 60);
-  const ms = Math.round((safe - Math.floor(safe)) * 1000);
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const hrs = Math.floor(totalMs / 3_600_000);
+  const mins = Math.floor((totalMs % 3_600_000) / 60_000);
+  const secs = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
 /**
- * Converts SRT, ASS/SSA (basic Dialogue extraction), or VTT text into normalized cues and WebVTT string.
+ * Converts SRT, ASS/SSA (Dialogue extraction with Format columns), or VTT text into normalized cues and WebVTT string.
  */
 export function parseSubtitleText(rawText: string): {
   cues: SubtitleCue[];
@@ -43,16 +43,46 @@ export function parseSubtitleText(rawText: string): {
   const cues: SubtitleCue[] = [];
 
   if (/^\[Script Info\]/im.test(cleaned)) {
-    // Basic ASS/SSA parser
     const lines = cleaned.split('\n');
+    let inEvents = false;
+    let startIdx = 1;
+    let endIdx = 2;
+    let textIdx = 9;
+    let colCount = 10;
+
     for (const line of lines) {
-      if (!line.startsWith('Dialogue:')) continue;
-      const payload = line.slice('Dialogue:'.length).trim();
+      const trimmedLine = line.trim();
+      if (/^\[Events\]/i.test(trimmedLine)) {
+        inEvents = true;
+        continue;
+      }
+      if (/^\[.*\]/.test(trimmedLine)) {
+        inEvents = false;
+        continue;
+      }
+      if (inEvents && /^Format:/i.test(trimmedLine)) {
+        const cols = trimmedLine
+          .slice('Format:'.length)
+          .split(',')
+          .map((c) => c.trim().toLowerCase());
+        const s = cols.indexOf('start');
+        const e = cols.indexOf('end');
+        const t = cols.indexOf('text');
+        if (s >= 0 && e >= 0 && t >= 0) {
+          startIdx = s;
+          endIdx = e;
+          textIdx = t;
+          colCount = cols.length;
+        }
+        continue;
+      }
+      if (!/^Dialogue:/i.test(trimmedLine)) continue;
+      const payload = trimmedLine.slice('Dialogue:'.length).trim();
       const cols = payload.split(',');
-      if (cols.length < 10) continue;
-      const startSeconds = parseTimestampToSeconds(cols[1]);
-      const endSeconds = parseTimestampToSeconds(cols[2]);
-      const rawDialogue = cols.slice(9).join(',');
+      if (cols.length < colCount) continue;
+      const startSeconds = parseTimestampToSeconds(cols[startIdx]);
+      const endSeconds = parseTimestampToSeconds(cols[endIdx]);
+      const rawDialogue = cols.slice(textIdx).join(',');
       const text = rawDialogue
         .replace(/\{[^}]*\}/g, '')
         .replace(/\\N/gi, '\n')
@@ -64,8 +94,8 @@ export function parseSubtitleText(rawText: string): {
     }
   } else {
     // SRT or WebVTT parser
-    const withoutHeader = cleaned.replace(/^WEBVTT[^\n]*\n+/i, '');
-    const blocks = withoutHeader.split(/\n{2,}/);
+    const withoutHeader = cleaned.replace(/^WEBVTT[^\n]*(?:\n|$)/i, '');
+    const blocks = withoutHeader.split(/\n[ \t]*\n+/);
 
     for (const block of blocks) {
       const lines = block
@@ -73,6 +103,7 @@ export function parseSubtitleText(rawText: string): {
         .map((l) => l.trimEnd())
         .filter((l) => l.length > 0);
       if (lines.length === 0) continue;
+      if (/^(?:NOTE|STYLE|REGION)(?:\s|$)/i.test(lines[0])) continue;
 
       const timeLineIdx = lines.findIndex((l) => l.includes('-->'));
       if (timeLineIdx === -1) continue;
@@ -87,7 +118,8 @@ export function parseSubtitleText(rawText: string): {
       const text = lines
         .slice(timeLineIdx + 1)
         .join('\n')
-        .replace(/<[^>]+>/g, '')
+        .replace(/\{\\[^}]*\}/g, '')
+        .replace(/<\/?[a-z][^>]*>/gi, '')
         .trim();
 
       if (text) {
@@ -126,10 +158,18 @@ export async function fetchAndParseSubtitle(
     throw new Error(`Falha ao baixar legenda (HTTP ${res.status})`);
   }
   const buffer = await res.arrayBuffer();
-  let text = new TextDecoder('utf-8').decode(buffer);
-  if (text.includes('\uFFFD')) {
-    // Fallback to Windows-1252 / ISO-8859-1 common in PT-BR SRT files
-    text = new TextDecoder('windows-1252').decode(buffer);
+  const bytes = new Uint8Array(buffer);
+  let text: string;
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    text = new TextDecoder('utf-16le').decode(buffer);
+  } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    text = new TextDecoder('utf-16be').decode(buffer);
+  } else {
+    text = new TextDecoder('utf-8').decode(buffer);
+    if (text.includes('\uFFFD')) {
+      // Fallback to Windows-1252 / ISO-8859-1 common in PT-BR SRT files
+      text = new TextDecoder('windows-1252').decode(buffer);
+    }
   }
   const { cues, vttContent } = parseSubtitleText(text);
   return {

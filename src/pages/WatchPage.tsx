@@ -268,7 +268,7 @@ export function WatchPage() {
           url: resolved.url,
           name: stream.name || stream.description || stream.title || 'TorBox',
           description: stream.description || stream.title,
-          filename: stream.behaviorHints?.filename,
+          filename: resolved.filename ?? stream.behaviorHints?.filename,
           addonId: ownerAddon?.addon.id,
           subtitles: stream.subtitles,
         });

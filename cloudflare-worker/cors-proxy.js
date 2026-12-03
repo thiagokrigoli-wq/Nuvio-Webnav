@@ -10,10 +10,13 @@
  */
 export default {
   async fetch(request) {
+    const requestedHeaders = request.headers.get('Access-Control-Request-Headers');
     const corsHeaders = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': '*',
+      'Access-Control-Allow-Headers':
+        requestedHeaders || 'Authorization, Content-Type, Range, If-Range, Accept, X-Requested-With',
+      'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
       'Access-Control-Max-Age': '86400',
     };
 
@@ -26,9 +29,9 @@ export default {
 
     if (!target) {
       return new Response(
-        JSON.stringify({ ok: true, usage: '?url=https://exemplo.com/...' }),
+        JSON.stringify({ ok: false, error: 'Missing ?url= parameter', usage: '?url=https://exemplo.com/...' }),
         {
-          status: 200,
+          status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         },
       );
@@ -69,14 +72,29 @@ export default {
       init.body = request.body;
     }
 
-    const upstream = await fetch(parsedTarget.toString(), init);
-    const respHeaders = new Headers(upstream.headers);
-    Object.entries(corsHeaders).forEach(([k, v]) => respHeaders.set(k, v));
+    try {
+      const upstream = await fetch(parsedTarget.toString(), init);
+      const respHeaders = new Headers(upstream.headers);
+      respHeaders.delete('access-control-allow-credentials');
+      respHeaders.delete('set-cookie');
+      Object.entries(corsHeaders).forEach(([k, v]) => respHeaders.set(k, v));
 
-    return new Response(upstream.body, {
-      status: upstream.status,
-      statusText: upstream.statusText,
-      headers: respHeaders,
-    });
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: respHeaders,
+      });
+    } catch (err) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Upstream fetch failed',
+        }),
+        {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
+    }
   },
 };

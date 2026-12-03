@@ -35,6 +35,7 @@ import { applyCorsProxy } from '../../services/stremioClient';
 import {
   buildExternalPlayerUrls,
   evaluateStreamCompatibility,
+  isHlsStreamUrl,
   parseStreamMetadata,
 } from '../../services/streamParser';
 import {
@@ -148,6 +149,7 @@ export function VideoPlayer({
   const persistProgressRef = useRef<(forceCompleted?: boolean) => void>(() => {});
   const remoteVttUrlRef = useRef<string | null>(null);
   const localVttUrlsRef = useRef<string[]>([]);
+  const subRequestIdRef = useRef(0);
 
   const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -322,10 +324,10 @@ export function VideoPlayer({
       hlsRef.current = null;
     }
 
-    const isHls = /\.m3u8(\?|$)/i.test(streamUrl) || /m3u8/i.test(streamUrl);
+    const isHls = isHlsStreamUrl(streamUrl);
     const activeCors = corsRef.current;
-    const effectiveUrl =
-      useProxyForStream && activeCors.enabled ? applyCorsProxy(streamUrl, activeCors) : streamUrl;
+    const shouldProxy = useProxyForStream && activeCors.enabled && Boolean(activeCors.proxyUrl.trim());
+    const effectiveUrl = shouldProxy ? applyCorsProxy(streamUrl, activeCors) : streamUrl;
 
     const tryApplyInitialSeek = () => {
       const target = initialTimeRef.current;
@@ -369,6 +371,16 @@ export function VideoPlayer({
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        xhrSetup: shouldProxy
+          ? (xhr, reqUrl) => {
+              const proxyOrigin = new URL(effectiveUrl).origin;
+              if (reqUrl.startsWith(proxyOrigin) && !reqUrl.includes('url=')) {
+                const relPath = reqUrl.slice(proxyOrigin.length);
+                const resolvedTarget = new URL(relPath, streamUrl).toString();
+                xhr.open('GET', applyCorsProxy(resolvedTarget, activeCors), true);
+              }
+            }
+          : undefined,
       });
       hlsRef.current = hls;
       hls.loadSource(effectiveUrl);
@@ -523,6 +535,7 @@ export function VideoPlayer({
   };
 
   const handleSelectSubtitle = async (option: ActiveSubtitleOption | null) => {
+    const reqId = ++subRequestIdRef.current;
     const clearRemoteUrl = () => {
       if (remoteVttUrlRef.current) {
         URL.revokeObjectURL(remoteVttUrlRef.current);
@@ -535,6 +548,7 @@ export function VideoPlayer({
       setSelectedSubId(null);
       setActiveCues([]);
       setActiveVttUrl(null);
+      setLoadingActiveSub(false);
       return;
     }
 
@@ -545,6 +559,7 @@ export function VideoPlayer({
         setSelectedSubId(local.id);
         setActiveCues(local.cues);
         setActiveVttUrl(local.vttBlobUrl);
+        setLoadingActiveSub(false);
       }
       return;
     }
@@ -554,12 +569,17 @@ export function VideoPlayer({
     setLoadingActiveSub(true);
     try {
       const { cues, vttBlobUrl } = await fetchAndParseSubtitle(option.url, corsRef.current);
+      if (subRequestIdRef.current !== reqId) {
+        URL.revokeObjectURL(vttBlobUrl);
+        return;
+      }
       clearRemoteUrl();
       remoteVttUrlRef.current = vttBlobUrl;
       setActiveCues(cues);
       setActiveVttUrl(vttBlobUrl);
       pushToast(`Legenda carregada (${cues.length} falas).`, 'success');
     } catch (err) {
+      if (subRequestIdRef.current !== reqId) return;
       pushToast(
         err instanceof Error ? err.message : 'Erro ao carregar legenda.',
         'error',
@@ -569,7 +589,9 @@ export function VideoPlayer({
       setActiveCues([]);
       setActiveVttUrl(null);
     } finally {
-      setLoadingActiveSub(false);
+      if (subRequestIdRef.current === reqId) {
+        setLoadingActiveSub(false);
+      }
     }
   };
 

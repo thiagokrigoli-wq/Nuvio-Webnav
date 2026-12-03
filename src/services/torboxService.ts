@@ -46,6 +46,7 @@ async function torboxFetch<T>(
   options: RequestInit = {},
   apiKey?: string,
   cors?: CorsConfig,
+  signal?: AbortSignal,
 ): Promise<TorboxEnvelope<T>> {
   const targetUrl = `${TORBOX_BASE_URL}${path}`;
   const finalUrl = applyCorsProxy(targetUrl, cors);
@@ -60,6 +61,7 @@ async function torboxFetch<T>(
   const res = await fetch(finalUrl, {
     ...options,
     headers,
+    signal: signal ?? options.signal,
   }).catch((err) => {
     const isDirectWithoutProxy = !cors?.enabled || !cors?.proxyUrl?.trim();
     if (isDirectWithoutProxy) {
@@ -86,7 +88,7 @@ async function torboxFetch<T>(
     }
   }
 
-  if (!res.ok || json.success === false) {
+  if (!res.ok || json.success !== true) {
     const msg = json.detail || json.error || `TorBox HTTP ${res.status}`;
     const err = new Error(msg) as Error & { status?: number; code?: string };
     err.status = res.status;
@@ -245,32 +247,42 @@ function selectBestTorrentFile(
   });
   const pool = videoFiles.length > 0 ? videoFiles : files;
 
-  // Match explicit fileIdx if valid
-  if (typeof stream.fileIdx === 'number' && files[stream.fileIdx]) {
-    const candidate = files[stream.fileIdx];
-    const cname = candidate.name || candidate.short_name || '';
-    if (VIDEO_EXT_REGEX.test(cname) || pool.length === 0) {
-      return candidate;
+  // Match explicit fileIdx if valid (match by TorBox file id or array index)
+  if (typeof stream.fileIdx === 'number') {
+    const candidate = files.find((f) => f.id === stream.fileIdx) ?? files[stream.fileIdx];
+    if (candidate) {
+      const cname = candidate.name || candidate.short_name || candidate.absolute_path || '';
+      if (VIDEO_EXT_REGEX.test(cname) || candidate.mimetype?.startsWith('video/') || pool.length === 0) {
+        return candidate;
+      }
     }
   }
 
   // Match expected filename if present
   const expectedFilename = stream.behaviorHints?.filename?.toLowerCase();
   if (expectedFilename) {
-    const byName = pool.find((f) =>
-      (f.name || f.short_name || '').toLowerCase().includes(expectedFilename),
-    );
+    const byName = pool.find((f) => {
+      const candidateText = [f.name, f.short_name, f.absolute_path]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return candidateText.includes(expectedFilename);
+    });
     if (byName) return byName;
   }
 
-  // Match SxxExx for series
+  // Match SxxExx for series (require non-digit after episode so E01 never matches E10/E11)
   if (season !== undefined && episode !== undefined) {
     const sPad = String(season).padStart(2, '0');
     const ePad = String(episode).padStart(2, '0');
-    const epRegex = new RegExp(`(?:s0*${season}e0*${episode}|${sPad}x${ePad}|\\b${season}x${ePad}\\b)`, 'i');
-    const byEp = pool.find((f) =>
-      epRegex.test(f.name || f.short_name || f.absolute_path || ''),
+    const epRegex = new RegExp(
+      `(?:s0*${season}e0*${episode}(?=\\D|$)|\\b0*${season}x0*${episode}(?=\\D|$)|${sPad}x${ePad}(?=\\D|$))`,
+      'i',
     );
+    const byEp = pool.find((f) => {
+      const candidateText = [f.name, f.short_name, f.absolute_path].filter(Boolean).join(' ');
+      return epRegex.test(candidateText);
+    });
     if (byEp) return byEp;
   }
 
@@ -332,14 +344,15 @@ export async function resolveTorboxTorrentStream(
     throw new Error('TorBox não retornou o ID do torrent.');
   }
 
-  const listRes = await torboxFetch<TorboxTorrentData>(
+  const listRes = await torboxFetch<TorboxTorrentData | TorboxTorrentData[]>(
     `/v1/api/torrents/mylist?id=${encodeURIComponent(String(torrentId))}&bypass_cache=true`,
     { method: 'GET' },
     apiKey,
     cors,
   );
 
-  const files = listRes.data?.files ?? [];
+  const torrentObj = Array.isArray(listRes.data) ? listRes.data[0] : listRes.data;
+  const files = torrentObj?.files ?? [];
   const picked = selectBestTorrentFile(files, stream, season, episode);
   if (!picked || picked.id === undefined) {
     throw new Error('Nenhum arquivo de vídeo encontrado dentro deste torrent no TorBox.');

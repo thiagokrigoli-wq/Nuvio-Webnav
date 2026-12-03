@@ -120,7 +120,7 @@ interface AppState {
 
   // History & Watched
   upsertWatchHistory: (item: Omit<WatchHistoryItem, 'updatedAt' | 'progress'>) => Promise<void>;
-  removeWatchHistory: (id: string) => Promise<void>;
+  removeWatchHistory: (id: string, season?: number, episode?: number) => Promise<void>;
   toggleEpisodeWatched: (
     metaId: string,
     videoId: string,
@@ -389,9 +389,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ cloudSyncing: true });
     try {
       const existingLocal = await loadProfileData(targetProfileId);
+      const localCors = {
+        enabled: existingLocal.settings?.corsProxyEnabled ?? false,
+        proxyUrl: existingLocal.settings?.corsProxyUrl ?? '',
+      };
 
       const [addonsRes, libRes, progressRes, watchedRes, credsRes] = await Promise.all([
-        pullCloudAddons(session, addonProfileIdx),
+        pullCloudAddons(session, addonProfileIdx, localCors, existingLocal.addons),
         pullCloudLibrary(session, pIdx),
         pullCloudWatchProgress(session, pIdx),
         pullCloudWatchedItems(session, pIdx),
@@ -891,15 +895,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   upsertWatchHistory: async (item) => {
     const state = get();
-    const safeDuration = item.duration > 0 ? item.duration : 0;
+    const safeDuration = Number.isFinite(item.duration) && item.duration > 0 ? item.duration : 0;
+    const safeCurrentTime =
+      Number.isFinite(item.currentTime) && item.currentTime > 0 ? item.currentTime : 0;
     const progress =
       safeDuration > 0
-        ? Math.min(100, Math.max(0, Math.round((item.currentTime / safeDuration) * 100)))
+        ? Math.min(100, Math.max(0, Math.round((safeCurrentTime / safeDuration) * 100)))
         : 0;
     const completed = item.completed ?? progress >= 85;
 
     const entry: WatchHistoryItem = {
       ...item,
+      currentTime: safeCurrentTime,
+      duration: safeDuration,
       progress: completed ? Math.max(progress, 95) : progress,
       completed,
       updatedAt: Date.now(),
@@ -961,19 +969,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  removeWatchHistory: async (id) => {
+  removeWatchHistory: async (id, season, episode) => {
     const state = get();
-    const target = state.profileData.history.find((h) => h.id === id);
+    const isTargetedEpisode = season !== undefined && episode !== undefined;
+    const matchesTarget = (h: WatchHistoryItem) =>
+      h.id === id &&
+      (!isTargetedEpisode || (h.season === season && h.episode === episode));
+
+    const targets = state.profileData.history.filter(matchesTarget);
     const nextData: ProfileData = {
       ...state.profileData,
-      history: state.profileData.history.filter((h) => h.id !== id),
+      history: state.profileData.history.filter((h) => !matchesTarget(h)),
     };
     set({ profileData: nextData });
     persistCurrentProfileData(state, nextData);
 
     const pIdx = getActiveCloudProfileIndex(state);
-    if (pIdx && target) {
-      runCloudPush(get, set, (session) => deleteCloudWatchProgress(session, pIdx, target));
+    if (pIdx && targets.length > 0) {
+      for (const target of targets) {
+        runCloudPush(get, set, (session) => deleteCloudWatchProgress(session, pIdx, target));
+      }
     }
   },
 

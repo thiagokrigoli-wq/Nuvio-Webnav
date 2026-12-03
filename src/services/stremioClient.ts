@@ -34,12 +34,24 @@ export function normalizeManifestUrl(rawUrl: string): string {
 }
 
 export function getAddonBaseUrl(transportUrl: string): string {
-  return transportUrl.replace(/\/manifest\.json(\?.*)?$/i, '').replace(/\/$/, '');
+  try {
+    const parsed = new URL(transportUrl);
+    parsed.hash = '';
+    parsed.pathname = parsed.pathname.replace(/\/manifest\.json$/i, '').replace(/\/$/, '');
+    const cleaned = parsed.toString().replace(/\/$/, '');
+    return cleaned;
+  } catch {
+    return transportUrl
+      .split('#')[0]
+      .replace(/\/manifest\.json(\?.*)?$/i, '')
+      .replace(/\/$/, '');
+  }
 }
 
 export function getAddonConfigureUrl(transportUrl: string): string {
   const base = getAddonBaseUrl(transportUrl);
-  return `${base}/configure`;
+  const [pathPart, queryPart] = base.split('?');
+  return queryPart ? `${pathPart}/configure?${queryPart}` : `${pathPart}/configure`;
 }
 
 export function applyCorsProxy(targetUrl: string, cors?: CorsConfig): string {
@@ -50,10 +62,20 @@ export function applyCorsProxy(targetUrl: string, cors?: CorsConfig): string {
   if (proxy.includes('{url}')) {
     return proxy.replace('{url}', encodeURIComponent(targetUrl));
   }
-  if (proxy.endsWith('=') || proxy.endsWith('?')) {
+  if (proxy.endsWith('=')) {
     return `${proxy}${encodeURIComponent(targetUrl)}`;
   }
-  return `${proxy.replace(/\/$/, '')}/${targetUrl}`;
+  if (proxy.endsWith('?')) {
+    return `${proxy}url=${encodeURIComponent(targetUrl)}`;
+  }
+  if (/workers\.dev/i.test(proxy) || proxy.endsWith('?url')) {
+    const sep = proxy.includes('?') ? (proxy.endsWith('url') ? '=' : '&url=') : '/?url=';
+    return `${proxy.replace(/\/$/, '')}${sep}${encodeURIComponent(targetUrl)}`;
+  }
+  if (proxy.includes('?')) {
+    return `${proxy}&url=${encodeURIComponent(targetUrl)}`;
+  }
+  return `${proxy.replace(/\/$/, '')}/?url=${encodeURIComponent(targetUrl)}`;
 }
 
 async function fetchJson<T>(url: string, cors?: CorsConfig, signal?: AbortSignal): Promise<T> {
@@ -69,15 +91,24 @@ async function fetchJson<T>(url: string, cors?: CorsConfig, signal?: AbortSignal
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} ao acessar ${url}`);
   }
-  return (await response.json()) as T;
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`Resposta JSON inválida ao acessar ${url}`);
+  }
 }
 
-export async function fetchManifest(rawUrl: string, cors?: CorsConfig): Promise<{
+export async function fetchManifest(
+  rawUrl: string,
+  cors?: CorsConfig,
+  signal?: AbortSignal,
+): Promise<{
   transportUrl: string;
   manifest: StremioManifest;
 }> {
   const transportUrl = normalizeManifestUrl(rawUrl);
-  const manifest = await fetchJson<StremioManifest>(transportUrl, cors);
+  const manifest = await fetchJson<StremioManifest>(transportUrl, cors, signal);
   if (!manifest?.id || !manifest?.name || !Array.isArray(manifest.resources)) {
     throw new Error('Manifesto inválido para o protocolo Stremio v3.');
   }
@@ -97,34 +128,32 @@ export function addonSupportsResource(
   if (!addon.enabled) return false;
   const { manifest } = addon;
 
-  const matched = manifest.resources.find((res) =>
+  const matchingResources = manifest.resources.filter((res) =>
     typeof res === 'string' ? res === resourceName : res.name === resourceName,
   );
-  if (!matched) return false;
+  if (matchingResources.length === 0) return false;
 
-  if (typeof matched !== 'string') {
-    if (type && matched.types && matched.types.length > 0 && !matched.types.includes(type)) {
+  return matchingResources.some((matched) => {
+    const typesList =
+      typeof matched !== 'string' && matched.types && matched.types.length > 0
+        ? matched.types
+        : manifest.types;
+    if (type && typesList && typesList.length > 0 && !typesList.includes(type)) {
       return false;
     }
-    if (id && matched.idPrefixes && matched.idPrefixes.length > 0) {
-      if (!matched.idPrefixes.some((prefix) => id.startsWith(prefix))) {
+
+    const prefixes =
+      typeof matched !== 'string' && matched.idPrefixes && matched.idPrefixes.length > 0
+        ? matched.idPrefixes
+        : manifest.idPrefixes;
+    if (id && prefixes && prefixes.length > 0) {
+      if (!prefixes.some((prefix) => id.startsWith(prefix))) {
         return false;
       }
     }
+
     return true;
-  }
-
-  if (type && manifest.types && manifest.types.length > 0 && !manifest.types.includes(type)) {
-    return false;
-  }
-
-  if (id && manifest.idPrefixes && manifest.idPrefixes.length > 0) {
-    if (!manifest.idPrefixes.some((prefix) => id.startsWith(prefix))) {
-      return false;
-    }
-  }
-
-  return true;
+  });
 }
 
 export function catalogSupportsExtra(catalog: StremioCatalogDescriptor, extraName: string): boolean {

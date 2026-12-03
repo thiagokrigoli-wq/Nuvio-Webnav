@@ -6,7 +6,7 @@ import type {
   WatchedEpisodeMap,
 } from '../types/app';
 import type { StremioManifest } from '../types/stremio';
-import { fetchManifest, normalizeManifestUrl } from './stremioClient';
+import { fetchManifest, normalizeManifestUrl, type CorsConfig } from './stremioClient';
 import { CINEMETA_FALLBACK_MANIFEST, CINEMETA_URL, DEFAULT_AVATARS } from './storageService';
 
 export const OFFICIAL_NUVIO_SUPABASE_URL = 'https://api.nuvio.tv';
@@ -353,6 +353,8 @@ export async function deleteCloudProfile(session: NuvioCloudSession, profileInde
 export async function pullCloudAddons(
   session: NuvioCloudSession,
   profileIndex: number,
+  cors?: CorsConfig,
+  existingLocalAddons?: InstalledAddon[],
 ): Promise<{ addons: InstalledAddon[]; session: NuvioCloudSession }> {
   const { data: rows, session: nextSession } = await authedCall<NuvioCloudAddonRow[]>(
     session,
@@ -371,7 +373,7 @@ export async function pullCloudAddons(
       }
 
       try {
-        const fetched = await fetchManifest(transportUrl);
+        const fetched = await fetchManifest(transportUrl, cors);
         return {
           id: fetched.manifest.id,
           transportUrl: fetched.transportUrl,
@@ -381,15 +383,24 @@ export async function pullCloudAddons(
           isDefault: fetched.manifest.id === CINEMETA_FALLBACK_MANIFEST.id,
         };
       } catch {
+        const cachedLocal = existingLocalAddons?.find(
+          (a) => a.transportUrl === transportUrl || a.transportUrl === row.url,
+        );
+        if (cachedLocal) {
+          return {
+            ...cachedLocal,
+            enabled: row.enabled,
+          };
+        }
         const fallbackManifest: StremioManifest =
           transportUrl === CINEMETA_URL
             ? CINEMETA_FALLBACK_MANIFEST
             : {
-                id: row.id || transportUrl,
+                id: transportUrl,
                 version: '1.0.0',
                 name: row.name || transportUrl,
                 types: ['movie', 'series'],
-                resources: ['catalog', 'meta', 'stream'],
+                resources: ['catalog', 'meta', 'stream', 'subtitles'],
               };
         return {
           id: fallbackManifest.id,
@@ -534,7 +545,7 @@ export async function pullCloudWatchProgress(
         currentTime: currentTimeSec,
         duration: durationSec,
         progress,
-        completed: progress >= 92,
+        completed: progress >= 85,
         updatedAt: Number(r.last_watched) || Date.now(),
       };
     })
@@ -605,6 +616,8 @@ export async function pullCloudWatchedItems(
     if (row.season !== null && row.season !== undefined && row.episode !== null && row.episode !== undefined) {
       watchedEpisodes[`${row.content_id}:s${row.season}e${row.episode}`] = true;
       watchedEpisodes[`${row.content_id}:${row.content_id}:${row.season}:${row.episode}`] = true;
+    } else if (row.content_id) {
+      watchedEpisodes[`${row.content_id}:${row.content_id}`] = true;
     }
   }
 

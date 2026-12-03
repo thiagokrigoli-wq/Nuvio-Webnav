@@ -130,7 +130,7 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            void removeWatchHistory(item.id);
+            void removeWatchHistory(item.id, item.season, item.episode);
           }}
           title="Remover do histórico"
           aria-label="Remover do histórico"
