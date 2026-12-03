@@ -5,7 +5,7 @@ import { useAddonStreams, useCorsConfig, useMetaDetail } from '../hooks/useStrem
 import { VideoPlayer } from '../components/player/VideoPlayer';
 import { PlayerLoadingOverlay } from '../components/player/PlayerLoadingOverlay';
 import { resolveTorboxTorrentStream } from '../services/torboxService';
-import { parseStreamMetadata } from '../services/streamParser';
+import { evaluateStreamCompatibility, parseStreamMetadata } from '../services/streamParser';
 import type { StremioStream, StremioSubtitle } from '../types/stremio';
 import { useAppStore } from '../store/useAppStore';
 
@@ -18,6 +18,7 @@ interface WatchLocationState {
   videoSize?: number;
   videoHash?: string;
   embeddedSubtitles?: StremioSubtitle[];
+  preferredAddonId?: string;
 }
 
 export function WatchPage() {
@@ -26,7 +27,9 @@ export function WatchPage() {
   const location = useLocation();
   const pushToast = useAppStore((s) => s.pushToast);
   const history = useAppStore((s) => s.profileData.history);
-  const torboxApiKey = useAppStore((s) => s.profileData.settings.torboxApiKey);
+  const settings = useAppStore((s) => s.profileData.settings);
+  const failedStreamUrls = useAppStore((s) => s.failedStreamUrls);
+  const torboxApiKey = settings.torboxApiKey;
   const cors = useCorsConfig();
 
   const navState = (location.state as WatchLocationState | null) ?? {};
@@ -99,27 +102,37 @@ export function WatchPage() {
   const [overrideStream, setOverrideStream] = useState<{
     url: string;
     name?: string;
+    addonId?: string;
     subtitles?: StremioSubtitle[];
   } | null>(null);
 
+  const canResolveP2p = Boolean(
+    settings.torrentServerEnabled || (torboxApiKey?.trim() && cors.enabled),
+  );
+
   const fallbackPlayableStream = useMemo(() => {
-    const allDirect = groups.flatMap((g) => g.streams).filter((s) => Boolean(s.url));
-    if (allDirect.length === 0) return undefined;
+    const directCandidates = groups
+      .flatMap((g) =>
+        g.streams
+          .filter((s) => Boolean(s.url) && !failedStreamUrls[s.url!])
+          .map((s) => {
+            const parsed = parseStreamMetadata(s);
+            const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
+            let rank = compat.score * 10;
+            if (navState.preferredAddonId && g.addon.id === navState.preferredAddonId) {
+              rank += 25;
+            }
+            if (parsed.languages.includes('PT-BR')) {
+              rank += 4;
+            }
+            return { stream: s, compat, rank };
+          }),
+      )
+      .sort((a, b) => b.rank - a.rank);
 
-    const supportsHevc =
-      typeof document !== 'undefined' &&
-      document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '';
-
-    if (!supportsHevc) {
-      const compatible = allDirect.find((s) => {
-        const metaInfo = parseStreamMetadata(s);
-        return metaInfo.codec !== 'HEVC' && metaInfo.hdr !== 'DV';
-      });
-      if (compatible) return compatible;
-    }
-
-    return allDirect[0];
-  }, [groups]);
+    if (directCandidates.length === 0) return undefined;
+    return directCandidates.find((c) => c.compat.compatible)?.stream ?? directCandidates[0].stream;
+  }, [groups, failedStreamUrls, canResolveP2p, navState.preferredAddonId]);
 
   const activeStreamUrl =
     overrideStream?.url ?? navState.streamUrl ?? fallbackPlayableStream?.url ?? '';
@@ -129,7 +142,16 @@ export function WatchPage() {
     fallbackPlayableStream?.name ??
     fallbackPlayableStream?.description;
 
+  const activeAddonId = useMemo(() => {
+    if (overrideStream?.addonId) return overrideStream.addonId;
+    if (!activeStreamUrl) return navState.preferredAddonId;
+    const owner = groups.find((g) => g.streams.some((s) => s.url === activeStreamUrl));
+    return owner?.addon.id ?? navState.preferredAddonId;
+  }, [overrideStream?.addonId, activeStreamUrl, groups, navState.preferredAddonId]);
+
   const handleSwitchStream = async (stream: StremioStream) => {
+    const ownerAddon = groups.find((g) => g.streams.includes(stream));
+
     if (!stream.url && stream.infoHash && torboxApiKey?.trim()) {
       pushToast('Resolvendo stream via TorBox...', 'info');
       try {
@@ -143,6 +165,7 @@ export function WatchPage() {
         setOverrideStream({
           url: resolved.url,
           name: stream.name || stream.description || stream.title || 'TorBox',
+          addonId: ownerAddon?.addon.id,
           subtitles: stream.subtitles,
         });
       } catch (err) {
@@ -161,6 +184,7 @@ export function WatchPage() {
     setOverrideStream({
       url: stream.url,
       name: stream.name || stream.description || stream.title,
+      addonId: ownerAddon?.addon.id,
       subtitles: stream.subtitles,
     });
   };
@@ -174,6 +198,20 @@ export function WatchPage() {
       replace: true,
       state: {
         videoId: nextVideo.id,
+        preferredAddonId: activeAddonId,
+      },
+    });
+  };
+
+  const goToNextEpisodeDetails = () => {
+    if (!nextVideo) return;
+    const nextS = nextVideo.season ?? 1;
+    const nextE = nextVideo.episode ?? nextVideo.number ?? 1;
+    navigate(`/details/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, {
+      state: {
+        season: nextS,
+        episode: nextE,
+        autoFocusStreams: true,
       },
     });
   };
@@ -248,7 +286,17 @@ export function WatchPage() {
       }}
       streamGroups={groups}
       hasNextEpisode={Boolean(nextVideo)}
+      nextEpisodeInfo={
+        nextVideo
+          ? {
+              season: nextVideo.season ?? 1,
+              episode: nextVideo.episode ?? nextVideo.number ?? 1,
+              title: nextVideo.title || nextVideo.name,
+            }
+          : undefined
+      }
       onNextEpisode={handleNextEpisode}
+      onChooseNextEpisodeSource={goToNextEpisodeDetails}
       onSwitchStream={(s) => void handleSwitchStream(s)}
       onBack={goToDetailsWithEpisode}
     />

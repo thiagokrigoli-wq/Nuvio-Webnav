@@ -19,6 +19,7 @@ import {
   Layers,
   AlertTriangle,
   Gauge,
+  CheckCircle2,
 } from 'lucide-react';
 import type { StremioStream, StremioSubtitle } from '../../types/stremio';
 import type { InstalledAddon } from '../../types/app';
@@ -31,7 +32,11 @@ import {
   type SubtitleCue,
 } from '../../services/subtitleService';
 import { applyCorsProxy } from '../../services/stremioClient';
-import { buildExternalPlayerUrls } from '../../services/streamParser';
+import {
+  buildExternalPlayerUrls,
+  evaluateStreamCompatibility,
+  parseStreamMetadata,
+} from '../../services/streamParser';
 import {
   enterImmersivePlayerMode,
   exitImmersivePlayerMode,
@@ -66,7 +71,9 @@ interface VideoPlayerProps {
     isLoading: boolean;
   }>;
   hasNextEpisode: boolean;
+  nextEpisodeInfo?: { season: number; episode: number; title?: string };
   onNextEpisode?: () => void;
+  onChooseNextEpisodeSource?: () => void;
   onSwitchStream: (stream: StremioStream) => void;
   onBack: () => void;
 }
@@ -100,7 +107,9 @@ export function VideoPlayer({
   subtitleExtra,
   streamGroups,
   hasNextEpisode,
+  nextEpisodeInfo,
   onNextEpisode,
+  onChooseNextEpisodeSource,
   onSwitchStream,
   onBack,
 }: VideoPlayerProps) {
@@ -113,10 +122,17 @@ export function VideoPlayer({
   const hasAppliedInitialSeekRef = useRef(false);
   const initialTimeRef = useRef(initialTime);
   initialTimeRef.current = initialTime;
+  const triedUrlsRef = useRef<Set<string>>(new Set());
+  const autoFallbackCountRef = useRef(0);
+  const hasStartedPlaybackRef = useRef(false);
+  const autoMarkedWatchedRef = useRef(false);
+  const tryAutoFallbackRef = useRef<(detailText: string) => boolean>(() => false);
 
   const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
   const pushToast = useAppStore((s) => s.pushToast);
   const settings = useAppStore((s) => s.profileData.settings);
+  const failedStreamUrls = useAppStore((s) => s.failedStreamUrls);
+  const markStreamFailed = useAppStore((s) => s.markStreamFailed);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const cors = useCorsConfig();
 
@@ -136,6 +152,8 @@ export function VideoPlayer({
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState('Conectando à fonte...');
+  const [hasEnded, setHasEnded] = useState(false);
+  const [nextEpCountdown, setNextEpCountdown] = useState<number | null>(null);
 
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [showStreamSwitcher, setShowStreamSwitcher] = useState(false);
@@ -166,14 +184,32 @@ export function VideoPlayer({
   const [activeVttUrl, setActiveVttUrl] = useState<string | null>(null);
   const [loadingActiveSub, setLoadingActiveSub] = useState(false);
 
-  const persistProgress = useCallback(() => {
-    const t = currentTimeRef.current;
-    const d = durationRef.current;
-    if (!metaId || d <= 0) return;
-    void upsertWatchHistory({
-      id: metaId,
+  const persistProgress = useCallback(
+    (forceCompleted?: boolean) => {
+      const t = currentTimeRef.current;
+      const d = durationRef.current;
+      if (!metaId || d <= 0) return;
+      void upsertWatchHistory({
+        id: metaId,
+        type,
+        name: title,
+        poster,
+        background,
+        season,
+        episode,
+        episodeTitle,
+        videoId,
+        streamUrl,
+        streamName,
+        currentTime: forceCompleted ? d : t,
+        duration: d,
+        ...(forceCompleted ? { completed: true } : {}),
+      });
+    },
+    [
+      metaId,
       type,
-      name: title,
+      title,
       poster,
       background,
       season,
@@ -182,23 +218,9 @@ export function VideoPlayer({
       videoId,
       streamUrl,
       streamName,
-      currentTime: t,
-      duration: d,
-    });
-  }, [
-    metaId,
-    type,
-    title,
-    poster,
-    background,
-    season,
-    episode,
-    episodeTitle,
-    videoId,
-    streamUrl,
-    streamName,
-    upsertWatchHistory,
-  ]);
+      upsertWatchHistory,
+    ],
+  );
 
   // Auto-hide controls
   const pokeControls = useCallback(() => {
@@ -223,8 +245,13 @@ export function VideoPlayer({
     setNoVideoTrackWarning(false);
     setIsInitialLoading(true);
     setIsBuffering(false);
+    setHasEnded(false);
+    setNextEpCountdown(null);
     setLoadingStatus('Conectando à fonte...');
     hasAppliedInitialSeekRef.current = false;
+    hasStartedPlaybackRef.current = false;
+    autoMarkedWatchedRef.current = false;
+    triedUrlsRef.current.add(streamUrl);
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
@@ -279,6 +306,13 @@ export function VideoPlayer({
             setUseProxyForStream(true);
             return;
           }
+          const detailText = `HLS ${data.details || 'FATAL_ERROR'}`;
+          if (tryAutoFallbackRef.current(detailText)) {
+            return;
+          }
+          setIsInitialLoading(false);
+          setIsBuffering(false);
+          setMediaErrorDetail(detailText);
           setMediaError(
             'Não foi possível carregar este stream HLS no navegador (bloqueio de CORS ou link expirado).',
           );
@@ -485,16 +519,92 @@ export function VideoPlayer({
     }
   };
 
+  const findNextCompatibleCandidate = useCallback((): StremioStream | null => {
+    const canResolveP2p = Boolean(
+      settings.torrentServerEnabled ||
+        (settings.torboxApiKey?.trim() && settings.corsProxyEnabled),
+    );
+    const candidates = streamGroups
+      .flatMap((g) => g.streams)
+      .filter(
+        (s) =>
+          Boolean(s.url) &&
+          s.url !== streamUrl &&
+          !triedUrlsRef.current.has(s.url!) &&
+          !failedStreamUrls[s.url!],
+      )
+      .map((s) => {
+        const parsed = parseStreamMetadata(s);
+        const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
+        return { stream: s, compat };
+      })
+      .filter((item) => item.compat.compatible)
+      .sort((a, b) => b.compat.score - a.compat.score);
+
+    return candidates[0]?.stream ?? null;
+  }, [streamGroups, streamUrl, failedStreamUrls, settings]);
+
+  const tryAutoFallback = useCallback(
+    (detailText: string): boolean => {
+      markStreamFailed(streamUrl, detailText);
+      if (hasStartedPlaybackRef.current || autoFallbackCountRef.current >= 3) {
+        return false;
+      }
+      const nextCandidate = findNextCompatibleCandidate();
+      if (!nextCandidate) return false;
+
+      autoFallbackCountRef.current += 1;
+      setIsBuffering(false);
+      setIsInitialLoading(true);
+      setLoadingStatus(
+        `Fonte falhou — tentando próxima opção (${autoFallbackCountRef.current}/3)...`,
+      );
+      pushToast(
+        `Fonte indisponível/incompatível — testando próxima opção (${autoFallbackCountRef.current}/3)...`,
+        'info',
+      );
+      onSwitchStream(nextCandidate);
+      return true;
+    },
+    [streamUrl, markStreamFailed, findNextCompatibleCandidate, pushToast, onSwitchStream],
+  );
+  tryAutoFallbackRef.current = tryAutoFallback;
+
+  const nextCandidate = mediaError ? findNextCompatibleCandidate() : null;
+
   const openExternal = (target: 'vlc' | 'infuse') => {
     const urls = buildExternalPlayerUrls(streamUrl);
     window.location.href = urls[target];
   };
 
+  const goToNextEpisodeNow = useCallback(() => {
+    if (!onNextEpisode) return;
+    setNextEpCountdown(null);
+    const d = durationRef.current;
+    const t = currentTimeRef.current;
+    const shouldComplete = d > 30 && t / d >= 0.8;
+    persistProgress(shouldComplete);
+    onNextEpisode();
+  }, [onNextEpisode, persistProgress]);
+
+  useEffect(() => {
+    if (nextEpCountdown === null) return;
+    if (nextEpCountdown <= 0) {
+      goToNextEpisodeNow();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setNextEpCountdown((c) => (c !== null ? c - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [nextEpCountdown, goToNextEpisodeNow]);
+
   const showNextEpisodeOverlay =
     hasNextEpisode &&
-    onNextEpisode &&
+    Boolean(onNextEpisode) &&
+    !hasEnded &&
     duration > 60 &&
-    duration - currentTime <= 30 &&
+    duration - currentTime <= 45 &&
     duration - currentTime > 0;
 
   return (
@@ -523,8 +633,12 @@ export function VideoPlayer({
         }}
         onPlaying={() => {
           setPlaying(true);
+          setHasEnded(false);
+          setNextEpCountdown(null);
           setIsInitialLoading(false);
           setIsBuffering(false);
+          hasStartedPlaybackRef.current = true;
+          autoFallbackCountRef.current = 0;
         }}
         onWaiting={() => {
           setIsBuffering(true);
@@ -562,6 +676,15 @@ export function VideoPlayer({
           } else if (v.videoWidth > 0 && noVideoTrackWarning) {
             setNoVideoTrackWarning(false);
           }
+          if (
+            Number.isFinite(v.duration) &&
+            v.duration > 30 &&
+            v.currentTime / v.duration >= 0.85 &&
+            !autoMarkedWatchedRef.current
+          ) {
+            autoMarkedWatchedRef.current = true;
+            persistProgress(true);
+          }
         }}
         onDurationChange={() => {
           const v = videoRef.current;
@@ -570,24 +693,34 @@ export function VideoPlayer({
           setDuration(v.duration);
         }}
         onEnded={() => {
-          persistProgress();
+          setPlaying(false);
+          setIsBuffering(false);
+          setHasEnded(true);
+          autoMarkedWatchedRef.current = true;
+          persistProgress(true);
           if (hasNextEpisode && onNextEpisode && settings.autoPlayNextEpisode) {
-            onNextEpisode();
+            setNextEpCountdown(4);
           }
         }}
         onError={() => {
-          setIsInitialLoading(false);
-          setIsBuffering(false);
           const err = videoRef.current?.error;
           const errCode = err?.code;
           const rawMsg = err?.message?.trim() ?? '';
+          const detailText = errCode
+            ? `Código ${errCode}${rawMsg ? ` • ${rawMsg}` : ''}`
+            : 'Falha ao carregar stream';
+
+          if (tryAutoFallback(detailText)) {
+            return;
+          }
+
+          setIsInitialLoading(false);
+          setIsBuffering(false);
           const isMixedContent =
             window.location.protocol === 'https:' && streamUrl.startsWith('http://');
 
           if (errCode) {
-            setMediaErrorDetail(
-              `Código ${errCode}${rawMsg ? ` • ${rawMsg}` : ''}`,
-            );
+            setMediaErrorDetail(detailText);
           }
 
           const looksLikeHttpOrOpenFailure =
@@ -769,6 +902,18 @@ export function VideoPlayer({
               </p>
             )}
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+              {nextCandidate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    autoFallbackCountRef.current = 0;
+                    onSwitchStream(nextCandidate);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-sm font-bold"
+                >
+                  <SkipForward className="w-4 h-4 fill-black" /> Testar Próxima Fonte
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowStreamSwitcher(true)}
@@ -821,19 +966,113 @@ export function VideoPlayer({
         </div>
       )}
 
-      {/* Next Episode Button (Last 30s) */}
+      {/* End of Episode / Movie Overlay */}
+      {hasEnded && !mediaError && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-30 bg-black/85 backdrop-blur-md flex items-center justify-center p-6"
+        >
+          <div className="max-w-md w-full nv-surface rounded-2xl p-6 space-y-4 text-center">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold mx-auto">
+              <CheckCircle2 className="w-4 h-4" />
+              Marcado como assistido
+            </div>
+            <div className="space-y-1">
+              <h2 className="font-display text-lg font-bold text-white">
+                {type === 'series' ? 'Episódio concluído' : 'Reprodução concluída'}
+              </h2>
+              {hasNextEpisode && nextEpisodeInfo && (
+                <p className="text-sm text-zinc-300">
+                  Próximo: <strong className="text-white">T{nextEpisodeInfo.season} • E{nextEpisodeInfo.episode}</strong>
+                  {nextEpisodeInfo.title ? ` — ${nextEpisodeInfo.title}` : ''}
+                </p>
+              )}
+              {nextEpCountdown !== null && hasNextEpisode && (
+                <p className="text-xs text-violet-300 pt-1">
+                  Iniciando automaticamente em {nextEpCountdown}s...
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              {hasNextEpisode && onNextEpisode && (
+                <button
+                  type="button"
+                  onClick={goToNextEpisodeNow}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-sm font-bold"
+                >
+                  <SkipForward className="w-4 h-4 fill-black" />
+                  {nextEpCountdown !== null ? 'Assistir Agora' : 'Próximo Episódio'}
+                </button>
+              )}
+              {hasNextEpisode && onChooseNextEpisodeSource && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNextEpCountdown(null);
+                    persistProgress(true);
+                    onChooseNextEpisodeSource();
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold"
+                >
+                  <Layers className="w-4 h-4" /> Escolher Fonte
+                </button>
+              )}
+              {nextEpCountdown !== null ? (
+                <button
+                  type="button"
+                  onClick={() => setNextEpCountdown(null)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-sm font-medium"
+                >
+                  Cancelar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasEnded(false);
+                    if (videoRef.current) {
+                      videoRef.current.currentTime = 0;
+                      void videoRef.current.play().catch(() => {});
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-sm font-medium"
+                >
+                  <RotateCcw className="w-4 h-4" /> Reassistir
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNextEpCountdown(null);
+                persistProgress(true);
+                onBack();
+              }}
+              className="text-xs text-zinc-400 hover:text-white pt-1"
+            >
+              Voltar para os detalhes
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Next Episode Button (Last 45s) */}
       {showNextEpisodeOverlay && (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            persistProgress();
-            onNextEpisode();
+            goToNextEpisodeNow();
           }}
           className="absolute bottom-24 right-6 z-30 inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white text-black font-bold text-sm shadow-2xl hover:bg-zinc-200 transition-transform hover:scale-105"
         >
           <SkipForward className="w-4 h-4 fill-black" />
-          Próximo Episódio ({Math.max(1, Math.ceil(duration - currentTime))}s)
+          {nextEpisodeInfo
+            ? `Próximo: T${nextEpisodeInfo.season} • E${nextEpisodeInfo.episode}`
+            : 'Próximo Episódio'}{' '}
+          ({Math.max(1, Math.ceil(duration - currentTime))}s)
         </button>
       )}
 
@@ -975,6 +1214,24 @@ export function VideoPlayer({
               <RotateCw className="w-4 h-4" />
               <span className="hidden sm:inline">10s</span>
             </button>
+
+            {hasNextEpisode && onNextEpisode && (
+              <button
+                type="button"
+                onClick={goToNextEpisodeNow}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors"
+                title={
+                  nextEpisodeInfo
+                    ? `Próximo episódio: T${nextEpisodeInfo.season} • E${nextEpisodeInfo.episode}`
+                    : 'Próximo episódio'
+                }
+              >
+                <SkipForward className="w-4 h-4" />
+                <span className="hidden sm:inline">
+                  {nextEpisodeInfo ? `Próx. E${nextEpisodeInfo.episode}` : 'Próximo Ep'}
+                </span>
+              </button>
+            )}
 
             {/* Volume */}
             <div className="hidden sm:flex items-center gap-2 ml-1">
@@ -1126,7 +1383,10 @@ export function VideoPlayer({
         onClose={() => setShowStreamSwitcher(false)}
         groups={streamGroups}
         currentStreamUrl={streamUrl}
-        onSelectStream={onSwitchStream}
+        onSelectStream={(s) => {
+          autoFallbackCountRef.current = 0;
+          onSwitchStream(s);
+        }}
       />
     </div>
   );

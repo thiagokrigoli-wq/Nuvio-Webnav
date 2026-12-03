@@ -40,6 +40,7 @@ export function DetailsPage() {
   const history = useAppStore((s) => s.profileData.history);
   const watchedEpisodes = useAppStore((s) => s.profileData.watchedEpisodes);
   const settings = useAppStore((s) => s.profileData.settings);
+  const failedStreamUrls = useAppStore((s) => s.failedStreamUrls);
   const toggleLibraryItem = useAppStore((s) => s.toggleLibraryItem);
   const toggleEpisodeWatched = useAppStore((s) => s.toggleEpisodeWatched);
   const markSeasonWatched = useAppStore((s) => s.markSeasonWatched);
@@ -353,18 +354,20 @@ export function DetailsPage() {
       group.streams.map((stream, sIdx) => {
         const parsed = parseStreamMetadata(stream);
         const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
+        const isFailed = Boolean(stream.url && failedStreamUrls[stream.url]);
         return {
           addon: group.addon,
           stream,
           sIdx,
-          compatible: compat.compatible,
+          compatible: !isFailed && compat.compatible,
+          sortScore: isFailed ? -1 : compat.score,
         };
       }),
     );
 
-    entries.sort((a, b) => Number(b.compatible) - Number(a.compatible));
+    entries.sort((a, b) => b.sortScore - a.sortScore);
     return entries;
-  }, [visibleGroups, canResolveP2p]);
+  }, [visibleGroups, canResolveP2p, failedStreamUrls]);
 
   const compatibleCount = sortedEntries.filter((e) => e.compatible).length;
   const displayedEntries = onlyCompatible

@@ -70,6 +70,7 @@ interface AppState {
   profileData: ProfileData;
   sidebarCollapsed: boolean;
   toasts: ToastMessage[];
+  failedStreamUrls: Record<string, string>;
 
   // Nuvio Cloud Auth & Sync
   nuvioSession: NuvioCloudSession | null;
@@ -139,6 +140,10 @@ interface AppState {
   updateSubtitleSettings: (partial: Partial<SubtitleSettings>) => Promise<void>;
   exportBackup: () => Promise<NuvioBackupPayload>;
   importBackup: (payload: NuvioBackupPayload) => Promise<void>;
+
+  // Session stream diagnostics
+  markStreamFailed: (url: string, reason: string) => void;
+  clearFailedStream: (url: string) => void;
 }
 
 function persistCurrentProfileData(state: AppState, nextData: ProfileData): void {
@@ -168,6 +173,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   profileData: createDefaultProfileData(),
   sidebarCollapsed: false,
   toasts: [],
+  failedStreamUrls: {},
   nuvioSession: null,
   cloudSyncing: false,
   lastSyncedAt: null,
@@ -738,11 +744,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       safeDuration > 0
         ? Math.min(100, Math.max(0, Math.round((item.currentTime / safeDuration) * 100)))
         : 0;
-    const completed = item.completed ?? progress >= 92;
+    const completed = item.completed ?? progress >= 85;
 
     const entry: WatchHistoryItem = {
       ...item,
-      progress,
+      progress: completed ? Math.max(progress, 95) : progress,
       completed,
       updatedAt: Date.now(),
     };
@@ -756,14 +762,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const nextHistory = [entry, ...filtered].slice(0, 100);
 
+    const hasEpisodeCoords =
+      item.season !== undefined && item.episode !== undefined;
+    const videoKey = item.videoId ? `${item.id}:${item.videoId}` : `${item.id}:${item.id}`;
+    const seKey = hasEpisodeCoords ? `${item.id}:s${item.season}e${item.episode}` : null;
+
+    const alreadyMarkedWatched = Boolean(
+      state.profileData.watchedEpisodes[videoKey] ||
+        (seKey && state.profileData.watchedEpisodes[seKey]),
+    );
+
     let nextWatched = state.profileData.watchedEpisodes;
-    if (completed && item.videoId) {
+    if (completed) {
       nextWatched = {
         ...nextWatched,
-        [`${item.id}:${item.videoId}`]: true,
-        ...(item.season !== undefined && item.episode !== undefined
-          ? { [`${item.id}:s${item.season}e${item.episode}`]: true }
-          : {}),
+        [videoKey]: true,
+        ...(seKey ? { [seKey]: true } : {}),
       };
     }
 
@@ -778,6 +792,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     const pIdx = getActiveCloudProfileIndex(state);
     if (state.nuvioSession && pIdx) {
       void pushCloudWatchProgress(state.nuvioSession, pIdx, entry).catch(() => {});
+      if (completed && !alreadyMarkedWatched) {
+        void pushCloudWatchedItems(state.nuvioSession, pIdx, [
+          {
+            content_id: item.id,
+            content_type: item.type,
+            title: item.episodeTitle || item.name || '',
+            season: item.season,
+            episode: item.episode,
+          },
+        ]).catch(() => {});
+      }
     }
   },
 
@@ -955,6 +980,26 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeProfileId: activeId,
       profileSelectedThisSession: true,
       profileData: data,
+    });
+  },
+
+  markStreamFailed: (url, reason) => {
+    if (!url) return;
+    set((state) => ({
+      failedStreamUrls: {
+        ...state.failedStreamUrls,
+        [url]: reason || 'Falhou neste navegador',
+      },
+    }));
+  },
+
+  clearFailedStream: (url) => {
+    if (!url) return;
+    set((state) => {
+      if (!state.failedStreamUrls[url]) return state;
+      const next = { ...state.failedStreamUrls };
+      delete next[url];
+      return { failedStreamUrls: next };
     });
   },
 }));

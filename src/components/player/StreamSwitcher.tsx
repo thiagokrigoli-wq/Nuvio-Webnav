@@ -29,6 +29,7 @@ export function StreamSwitcher({
   onSelectStream,
 }: StreamSwitcherProps) {
   const settings = useAppStore((s) => s.profileData.settings);
+  const failedStreamUrls = useAppStore((s) => s.failedStreamUrls);
   const torboxEnabled = Boolean(settings.torboxApiKey?.trim());
   const canResolveP2p = Boolean(
     settings.torrentServerEnabled || (torboxEnabled && settings.corsProxyEnabled),
@@ -60,27 +61,31 @@ export function StreamSwitcher({
         .map((s) => {
           const parsed = parseStreamMetadata(s);
           const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
+          const failedReason = s.url ? failedStreamUrls[s.url] : undefined;
           return {
             addonId: g.addon.id,
             addonName: g.addon.manifest.name,
             stream: s,
             parsed,
             compat,
+            failedReason,
+            effectiveCompatible: !failedReason && compat.compatible,
+            sortScore: failedReason ? -1 : compat.score,
           };
         }),
     );
 
-    mapped.sort((a, b) => Number(b.compat.compatible) - Number(a.compat.compatible));
+    mapped.sort((a, b) => b.sortScore - a.sortScore);
     return mapped;
-  }, [groups, selectedAddonId, torboxEnabled, canResolveP2p]);
+  }, [groups, selectedAddonId, torboxEnabled, canResolveP2p, failedStreamUrls]);
 
   if (!open) return null;
 
   const isLoading = groups.some((g) => g.isLoading);
   const totalCount = addonCounts.reduce((acc, a) => acc + a.count, 0);
-  const compatibleCount = allItems.filter((i) => i.compat.compatible).length;
+  const compatibleCount = allItems.filter((i) => i.effectiveCompatible).length;
   const visibleItems = onlyCompatible
-    ? allItems.filter((i) => i.compat.compatible)
+    ? allItems.filter((i) => i.effectiveCompatible)
     : allItems;
 
   return (
@@ -156,7 +161,7 @@ export function StreamSwitcher({
             Nenhum stream encontrado para este filtro/addon.
           </p>
         ) : (
-          visibleItems.map(({ addonId, addonName, stream, parsed, compat }, idx) => {
+          visibleItems.map(({ addonId, addonName, stream, parsed, compat, failedReason }, idx) => {
             const active = stream.url === currentStreamUrl;
             return (
               <button
@@ -195,10 +200,16 @@ export function StreamSwitcher({
                       {parsed.fileExtension}
                     </Badge>
                   )}
-                  {compat.compatible ? (
+                  {failedReason ? (
+                    <Badge variant="rose">Falhou neste navegador</Badge>
+                  ) : compat.level === 'compatible' ? (
                     <Badge variant="emerald">Compatível</Badge>
                   ) : (
-                    compat.reason && <Badge variant="amber">{compat.reason}</Badge>
+                    compat.reason && (
+                      <Badge variant={compat.level === 'uncertain' ? 'amber' : 'rose'}>
+                        {compat.reason}
+                      </Badge>
+                    )
                   )}
                   {parsed.resolution && <Badge variant="cyan">{parsed.resolution}</Badge>}
                   {parsed.hdr && <Badge variant="amber">{parsed.hdr}</Badge>}

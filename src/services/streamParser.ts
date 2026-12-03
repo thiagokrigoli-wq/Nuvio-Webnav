@@ -31,26 +31,27 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   else if (/\bhdr(?:10)?\b/i.test(combined)) hdr = 'HDR';
 
   let codec: string | undefined;
-  if (/\b(av1)\b/i.test(combined)) codec = 'AV1';
-  else if (/\b(hevc|h\.?265|x265)\b/i.test(combined)) codec = 'HEVC';
-  else if (/\b(h\.?264|x264|avc)\b/i.test(combined)) codec = 'H.264';
+  if (/(?:^|[\s._\-[\]()])(av1)(?=[\s._\-[\]()]|$)/i.test(combined)) codec = 'AV1';
+  else if (/(?:^|[\s._\-[\]()])(hevc|h\.?265|x265)(?=[\s._\-[\]()]|$)/i.test(combined)) codec = 'HEVC';
+  else if (/(?:^|[\s._\-[\]()])(h\.?264|x264|avc)(?=[\s._\-[\]()]|$)/i.test(combined)) codec = 'H.264';
 
   let audio: string | undefined;
-  if (/\b(atmos)\b/i.test(combined)) audio = 'Atmos';
-  else if (/\b(truehd)\b/i.test(combined)) audio = 'TrueHD';
-  else if (/\b(dts-?hd|dts-?x|dts)\b/i.test(combined)) audio = 'DTS';
-  else if (/\b(dd\+|eac3|ec-?3)\b/i.test(combined)) audio = 'DD+';
-  else if (/\b(ac3|dd5\.1)\b/i.test(combined)) audio = 'AC3';
-  else if (/\b(aac)\b/i.test(combined)) audio = 'AAC';
+  if (/(?:^|[\s._\-[\]()])(atmos)(?=[\s._\-[\]()]|$)/i.test(combined)) audio = 'Atmos';
+  else if (/(?:^|[\s._\-[\]()])(truehd)(?=[\s._\-[\]()]|$)/i.test(combined)) audio = 'TrueHD';
+  else if (/(?:^|[\s._\-[\]()])(dts-?hd|dts-?x|dts)(?=[\s._\-[\]()]|$)/i.test(combined)) audio = 'DTS';
+  else if (/(?:^|[\s._\-[\]()])(dd\+|ddp(?:\d\.\d)?|e-?ac-?3)(?=[\s._\-[\]()\d]|$)/i.test(combined))
+    audio = 'DD+';
+  else if (/(?:^|[\s._\-[\]()])(ac-?3|dd5\.1)(?=[\s._\-[\]()]|$)/i.test(combined)) audio = 'AC3';
+  else if (/(?:^|[\s._\-[\]()])(aac)(?=[\s._\-[\]()]|$)/i.test(combined)) audio = 'AAC';
 
   const isUncachedDebrid = /\[(?:tb|rd|ad|pm|dl)\s*download\]|⏳/i.test(combined);
 
   let debridService: string | undefined;
-  if (/\b(rd\+|real-?debrid|\[rd\+\])\b/i.test(combined)) debridService = 'RD+';
-  else if (/\b(ad\+|all-?debrid|\[ad\+\])\b/i.test(combined)) debridService = 'AD+';
-  else if (/\b(tb\+|\[tb\+\])\b/i.test(combined)) debridService = 'TB+';
-  else if (/\b(pm\+|premiumize|\[pm\+\])\b/i.test(combined)) debridService = 'PM+';
-  else if (/\b(dl\+|debrid-?link|\[dl\+\])\b/i.test(combined)) debridService = 'DL+';
+  if (/\[rd\+\]|\b(rd\+|real-?debrid)\b/i.test(combined)) debridService = 'RD+';
+  else if (/\[ad\+\]|\b(ad\+|all-?debrid)\b/i.test(combined)) debridService = 'AD+';
+  else if (/\[tb\+\]|\btb\+/i.test(combined)) debridService = 'TB+';
+  else if (/\[pm\+\]|\b(pm\+|premiumize)\b/i.test(combined)) debridService = 'PM+';
+  else if (/\[dl\+\]|\b(dl\+|debrid-?link)\b/i.test(combined)) debridService = 'DL+';
 
   const isCached = Boolean(
     !isUncachedDebrid &&
@@ -124,58 +125,203 @@ export function parseStreamMetadata(stream: StremioStream): ParsedStreamInfo {
   };
 }
 
-let cachedHevcSupport: boolean | null = null;
-export function browserSupportsHevc(): boolean {
-  if (cachedHevcSupport !== null) return cachedHevcSupport;
-  if (typeof document === 'undefined') return false;
+let cachedCodecSupport: {
+  hevc: boolean;
+  av1: boolean;
+  ac3: boolean;
+  eac3: boolean;
+} | null = null;
+
+function getBrowserCodecSupport() {
+  if (cachedCodecSupport) return cachedCodecSupport;
+  if (typeof document === 'undefined') {
+    return { hevc: false, av1: false, ac3: false, eac3: false };
+  }
   const v = document.createElement('video');
-  cachedHevcSupport =
-    v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '' ||
-    v.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"') !== '';
-  return cachedHevcSupport;
+  cachedCodecSupport = {
+    hevc:
+      v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '' ||
+      v.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"') !== '',
+    av1: v.canPlayType('video/mp4; codecs="av01.0.04M.08"') !== '',
+    ac3: v.canPlayType('audio/mp4; codecs="ac-3"') !== '',
+    eac3: v.canPlayType('audio/mp4; codecs="ec-3"') !== '',
+  };
+  return cachedCodecSupport;
+}
+
+export function browserSupportsHevc(): boolean {
+  return getBrowserCodecSupport().hevc;
+}
+
+export type StreamCompatibilityLevel = 'compatible' | 'uncertain' | 'incompatible';
+
+export interface StreamCompatibilityResult {
+  compatible: boolean;
+  level: StreamCompatibilityLevel;
+  score: number;
+  reason?: string;
 }
 
 export function evaluateStreamCompatibility(
   stream: StremioStream,
   parsed: ParsedStreamInfo,
   canResolveP2p = false,
-): { compatible: boolean; reason?: string } {
+): StreamCompatibilityResult {
   if (!stream.url && !stream.externalUrl) {
     if (!stream.infoHash || !canResolveP2p) {
-      return { compatible: false, reason: 'Torrent P2P' };
+      return { compatible: false, level: 'incompatible', score: 0, reason: 'Torrent P2P' };
     }
+  }
+
+  if (stream.behaviorHints?.notWebReady) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'Não suportado no Web (Use VLC)',
+    };
+  }
+
+  if (parsed.isUncachedDebrid) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 1,
+      reason: 'Não está em cache (Debrid)',
+    };
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    stream.url?.startsWith('http://')
+  ) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'HTTP bloqueado em HTTPS',
+    };
   }
 
   const isIos = isAppleMobileDevice();
   const ext = parsed.fileExtension;
+  const support = getBrowserCodecSupport();
 
   if (isIos) {
     if (ext === 'MKV' || ext === 'AVI' || ext === 'TS') {
-      return { compatible: false, reason: `${ext} (Use Infuse/VLC no iOS)` };
+      return {
+        compatible: false,
+        level: 'incompatible',
+        score: 0,
+        reason: `${ext} (Use Infuse/VLC no iOS)`,
+      };
     }
     if (parsed.audio === 'DTS' || parsed.audio === 'TrueHD' || parsed.audio === 'AC3') {
-      return { compatible: false, reason: `Áudio ${parsed.audio} (Use Infuse/VLC)` };
+      return {
+        compatible: false,
+        level: 'incompatible',
+        score: 0,
+        reason: `Áudio ${parsed.audio} (Use Infuse/VLC)`,
+      };
     }
     if (parsed.hdr === 'DV' && ext !== 'MP4' && ext !== 'HLS') {
-      return { compatible: false, reason: 'Dolby Vision (Use Infuse)' };
+      return {
+        compatible: false,
+        level: 'incompatible',
+        score: 0,
+        reason: 'Dolby Vision (Use Infuse)',
+      };
     }
-    return { compatible: true };
+    if (ext === 'MP4' || ext === 'HLS') {
+      return { compatible: true, level: 'compatible', score: 3 };
+    }
+    return {
+      compatible: true,
+      level: 'uncertain',
+      score: 2,
+      reason: 'Formato não informado (testar)',
+    };
   }
 
   if (ext === 'AVI') {
-    return { compatible: false, reason: 'AVI (Use VLC)' };
+    return { compatible: false, level: 'incompatible', score: 0, reason: 'AVI (Use VLC)' };
   }
   if (parsed.hdr === 'DV') {
-    return { compatible: false, reason: 'Dolby Vision (Pode exigir VLC)' };
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'Dolby Vision (Use VLC)',
+    };
   }
-  if (parsed.codec === 'HEVC' && !browserSupportsHevc()) {
-    return { compatible: false, reason: 'HEVC não suportado (Use VLC)' };
+  if (parsed.codec === 'HEVC' && !support.hevc) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'HEVC não suportado (Use VLC)',
+    };
   }
-  if (parsed.audio === 'DTS' || parsed.audio === 'TrueHD') {
-    return { compatible: false, reason: `Áudio ${parsed.audio} (Pode exigir VLC)` };
+  if (parsed.codec === 'AV1' && !support.av1) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'AV1 não suportado (Use VLC)',
+    };
+  }
+  if (parsed.audio === 'DTS' || parsed.audio === 'TrueHD' || parsed.audio === 'Atmos') {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: `Áudio ${parsed.audio} (Use VLC)`,
+    };
+  }
+  if (parsed.audio === 'AC3' && !support.ac3) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'Áudio AC3 não suportado (Use VLC)',
+    };
+  }
+  if (parsed.audio === 'DD+' && !support.eac3) {
+    return {
+      compatible: false,
+      level: 'incompatible',
+      score: 0,
+      reason: 'Áudio DD+ não suportado (Use VLC)',
+    };
   }
 
-  return { compatible: true };
+  // On desktop browsers, MP4/HLS/WebM (or MKV with explicit H.264) are reliable;
+  // MKV without explicit H.264 or 4K without explicit H.264 can still fail internally.
+  if (ext === 'MP4' || ext === 'HLS' || ext === 'WEBM') {
+    return { compatible: true, level: 'compatible', score: 3 };
+  }
+  if (ext === 'MKV' && parsed.codec === 'H.264') {
+    return { compatible: true, level: 'compatible', score: 3 };
+  }
+  if (ext === 'MKV') {
+    return {
+      compatible: true,
+      level: 'uncertain',
+      score: 2,
+      reason: 'MKV (pode exigir VLC)',
+    };
+  }
+  if (parsed.resolution === '4K' && parsed.codec !== 'H.264') {
+    return {
+      compatible: true,
+      level: 'uncertain',
+      score: 2,
+      reason: '4K sem codec informado',
+    };
+  }
+
+  return { compatible: true, level: 'compatible', score: 3 };
 }
 
 export function buildExternalPlayerUrls(streamUrl: string) {

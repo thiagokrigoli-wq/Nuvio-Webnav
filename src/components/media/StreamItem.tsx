@@ -19,6 +19,7 @@ interface StreamItemProps {
 export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamItemProps) {
   const pushToast = useAppStore((s) => s.pushToast);
   const settings = useAppStore((s) => s.profileData.settings);
+  const failedStreamUrls = useAppStore((s) => s.failedStreamUrls);
   const torrentServerEnabled = settings.torrentServerEnabled;
   const torboxEnabled = Boolean(settings.torboxApiKey?.trim());
   const canResolveTorboxHere = torboxEnabled && settings.corsProxyEnabled;
@@ -26,6 +27,8 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
 
   const parsed = parseStreamMetadata(stream);
   const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
+  const failedReason = stream.url ? failedStreamUrls[stream.url] : undefined;
+  const effectiveCompatible = !failedReason && compat.compatible;
   const playableUrl = stream.url ?? stream.externalUrl;
   const magnetUrl = !playableUrl ? buildMagnetUrl(stream) : null;
   const canPlayInBrowser = Boolean(
@@ -61,11 +64,13 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
       >
         <div
           className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
-            compat.compatible
-              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-              : canPlayInBrowser
-                ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                : 'bg-zinc-800/70 border-white/10 text-zinc-400'
+            failedReason
+              ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+              : effectiveCompatible && compat.level === 'compatible'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : canPlayInBrowser
+                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : 'bg-zinc-800/70 border-white/10 text-zinc-400'
           }`}
         >
           {canPlayInBrowser ? (
@@ -99,13 +104,19 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
                 {parsed.fileExtension}
               </Badge>
             )}
-            {compat.compatible ? (
+            {failedReason ? (
+              <Badge variant="rose">Falhou neste navegador</Badge>
+            ) : compat.level === 'compatible' ? (
               <Badge variant="emerald">
                 <CheckCircle2 className="w-3 h-3" />
                 Compatível
               </Badge>
             ) : (
-              compat.reason && <Badge variant="amber">{compat.reason}</Badge>
+              compat.reason && (
+                <Badge variant={compat.level === 'uncertain' ? 'amber' : 'rose'}>
+                  {compat.reason}
+                </Badge>
+              )
             )}
             {parsed.resolution && (
               <Badge variant={parsed.resolution === '4K' ? 'primary' : 'cyan'}>
