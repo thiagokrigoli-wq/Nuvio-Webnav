@@ -324,10 +324,29 @@ export function evaluateStreamCompatibility(
   return { compatible: true, level: 'compatible', score: 3 };
 }
 
-export function buildExternalPlayerUrls(streamUrl: string) {
+export interface ExternalPlayerOptions {
+  positionSeconds?: number;
+  filename?: string;
+  xSuccessUrl?: string;
+}
+
+export function buildExternalPlayerUrls(
+  streamUrl: string,
+  options?: ExternalPlayerOptions,
+) {
+  const parts = [`url=${encodeURIComponent(streamUrl)}`];
+  if (options?.positionSeconds && options.positionSeconds > 5) {
+    parts.push(`position=${Math.floor(options.positionSeconds)}`);
+  }
+  if (options?.filename) {
+    parts.push(`filename=${encodeURIComponent(options.filename)}`);
+  }
+  if (options?.xSuccessUrl) {
+    parts.push(`x-success=${encodeURIComponent(options.xSuccessUrl)}`);
+  }
   return {
     vlc: `vlc://${streamUrl}`,
-    infuse: `infuse://x-callback-url/play?url=${encodeURIComponent(streamUrl)}`,
+    infuse: `infuse://x-callback-url/play?${parts.join('&')}`,
     outplayer: `outplayer://${streamUrl}`,
   };
 }

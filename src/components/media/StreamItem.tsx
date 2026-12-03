@@ -8,17 +8,33 @@ import {
 } from '../../services/streamParser';
 import { Badge } from '../ui/Toast';
 import { useAppStore } from '../../store/useAppStore';
+import { parseRuntimeSeconds, prepareInfuseCallback } from '../../utils/infuseCallback';
+
+export interface StreamMediaContext {
+  metaId: string;
+  type: string;
+  name: string;
+  poster?: string;
+  background?: string;
+  season?: number;
+  episode?: number;
+  episodeTitle?: string;
+  videoId?: string;
+  runtime?: string;
+}
 
 interface StreamItemProps {
   stream: StremioStream;
   addonName: string;
   torboxCached?: boolean;
+  mediaContext?: StreamMediaContext;
   onPlay: (stream: StremioStream) => void;
 }
 
-export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamItemProps) {
+export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPlay }: StreamItemProps) {
   const pushToast = useAppStore((s) => s.pushToast);
   const settings = useAppStore((s) => s.profileData.settings);
+  const history = useAppStore((s) => s.profileData.history);
   const failedStreamUrls = useAppStore((s) => s.failedStreamUrls);
   const torrentServerEnabled = settings.torrentServerEnabled;
   const torboxEnabled = Boolean(settings.torboxApiKey?.trim());
@@ -50,7 +66,51 @@ export function StreamItem({ stream, addonName, torboxCached, onPlay }: StreamIt
   const openExternal = (e: React.MouseEvent, target: 'vlc' | 'infuse') => {
     e.stopPropagation();
     if (!playableUrl) return;
-    const urls = buildExternalPlayerUrls(playableUrl);
+
+    if (target === 'infuse' && mediaContext) {
+      const saved = history.find((h) => {
+        if (h.id !== mediaContext.metaId) return false;
+        if (mediaContext.type === 'series') {
+          return (
+            (mediaContext.season !== undefined &&
+              mediaContext.episode !== undefined &&
+              h.season === mediaContext.season &&
+              h.episode === mediaContext.episode) ||
+            (mediaContext.videoId && h.videoId === mediaContext.videoId)
+          );
+        }
+        return true;
+      });
+
+      const resumeSeconds = saved && !saved.completed ? saved.currentTime : undefined;
+      const xSuccessUrl = prepareInfuseCallback({
+        metaId: mediaContext.metaId,
+        type: mediaContext.type,
+        name: mediaContext.name,
+        poster: mediaContext.poster,
+        background: mediaContext.background,
+        season: mediaContext.season,
+        episode: mediaContext.episode,
+        episodeTitle: mediaContext.episodeTitle,
+        videoId: mediaContext.videoId,
+        streamUrl: playableUrl,
+        streamName: stream.name || stream.description || stream.title || addonName,
+        knownDuration: saved?.duration && saved.duration > 0 ? saved.duration : undefined,
+        runtimeSeconds: parseRuntimeSeconds(mediaContext.runtime),
+      });
+
+      const urls = buildExternalPlayerUrls(playableUrl, {
+        positionSeconds: resumeSeconds,
+        filename: stream.behaviorHints?.filename,
+        xSuccessUrl,
+      });
+      window.location.href = urls.infuse;
+      return;
+    }
+
+    const urls = buildExternalPlayerUrls(playableUrl, {
+      filename: stream.behaviorHints?.filename,
+    });
     window.location.href = urls[target];
   };
 

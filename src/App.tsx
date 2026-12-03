@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAppStore } from './store/useAppStore';
+import { consumeInfuseCallbackFromLocation, type InfuseCallbackResult } from './utils/infuseCallback';
 import { AppShell } from './components/layout/AppShell';
 import { ProfilesPage } from './pages/ProfilesPage';
 import { HomePage } from './pages/HomePage';
@@ -22,14 +23,65 @@ const queryClient = new QueryClient({
   },
 });
 
+function formatShortPos(sec: number): string {
+  const total = Math.max(0, Math.floor(sec));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 function AppContent() {
+  const navigate = useNavigate();
   const initialized = useAppStore((s) => s.initialized);
   const profileSelectedThisSession = useAppStore((s) => s.profileSelectedThisSession);
   const init = useAppStore((s) => s.init);
+  const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const pendingCallbackRef = useRef<InfuseCallbackResult | null | undefined>(undefined);
+  if (pendingCallbackRef.current === undefined) {
+    pendingCallbackRef.current = consumeInfuseCallbackFromLocation();
+  }
 
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    const cb = pendingCallbackRef.current;
+    if (!cb || !initialized || !profileSelectedThisSession) return;
+    pendingCallbackRef.current = null;
+
+    void upsertWatchHistory({
+      id: cb.metaId,
+      type: cb.type,
+      name: cb.name,
+      poster: cb.poster,
+      background: cb.background,
+      season: cb.season,
+      episode: cb.episode,
+      episodeTitle: cb.episodeTitle,
+      videoId: cb.videoId,
+      streamUrl: cb.streamUrl,
+      streamName: cb.streamName,
+      currentTime: cb.position,
+      duration: cb.duration,
+      completed: cb.completed,
+    });
+
+    pushToast(`Progresso do Infuse salvo em ${formatShortPos(cb.position)}`, 'success');
+    navigate(`/details/${encodeURIComponent(cb.type)}/${encodeURIComponent(cb.metaId)}`, {
+      replace: true,
+      state: {
+        season: cb.season,
+        episode: cb.episode,
+        autoFocusStreams: true,
+      },
+    });
+  }, [initialized, profileSelectedThisSession, upsertWatchHistory, pushToast, navigate]);
 
   if (!initialized) {
     return (

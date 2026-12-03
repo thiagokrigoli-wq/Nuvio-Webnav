@@ -49,6 +49,7 @@ import { SubtitleOverlay } from './SubtitleOverlay';
 import { SubtitleMenu, type ActiveSubtitleOption } from './SubtitleMenu';
 import { StreamSwitcher } from './StreamSwitcher';
 import { PlayerLoadingOverlay } from './PlayerLoadingOverlay';
+import { prepareInfuseCallback } from '../../utils/infuseCallback';
 
 interface VideoPlayerProps {
   metaId: string;
@@ -573,7 +574,35 @@ export function VideoPlayer({
   const nextCandidate = mediaError ? findNextCompatibleCandidate() : null;
 
   const openExternal = (target: 'vlc' | 'infuse') => {
-    const urls = buildExternalPlayerUrls(streamUrl);
+    if (target === 'infuse') {
+      const resumeSeconds =
+        currentTimeRef.current > 5 ? currentTimeRef.current : initialTimeRef.current;
+      const xSuccessUrl = prepareInfuseCallback({
+        metaId,
+        type,
+        name: title,
+        poster,
+        background,
+        season,
+        episode,
+        episodeTitle,
+        videoId,
+        streamUrl,
+        streamName,
+        knownDuration: durationRef.current > 0 ? durationRef.current : undefined,
+      });
+      const urls = buildExternalPlayerUrls(streamUrl, {
+        positionSeconds: resumeSeconds,
+        filename: subtitleExtra?.filename,
+        xSuccessUrl,
+      });
+      window.location.href = urls.infuse;
+      return;
+    }
+
+    const urls = buildExternalPlayerUrls(streamUrl, {
+      filename: subtitleExtra?.filename,
+    });
     window.location.href = urls[target];
   };
 

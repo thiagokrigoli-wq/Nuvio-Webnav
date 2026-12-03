@@ -827,6 +827,20 @@ export function DetailsPage() {
                       ? Boolean(torboxCachedMap[stream.infoHash.toLowerCase()])
                       : false
                   }
+                  mediaContext={{
+                    metaId: id,
+                    type,
+                    name: meta.name,
+                    poster: meta.poster,
+                    background: meta.background,
+                    season:
+                      selectedVideo?.season ??
+                      (type === 'series' ? selectedSeason : undefined),
+                    episode: selectedVideo?.episode ?? selectedVideo?.number,
+                    episodeTitle: selectedVideo?.title || selectedVideo?.name,
+                    videoId: streamTargetId,
+                    runtime: meta.runtime,
+                  }}
                   onPlay={(s) => void handlePlayStream(s)}
                 />
               ))}
