@@ -329,6 +329,7 @@ export function DetailsPage() {
       state: {
         streamUrl: stream.url,
         streamName: stream.name || stream.description || stream.title || 'Stream',
+        streamDescription: stream.description || stream.title,
         preferredAddonId: ownerAddon?.addon.id,
         preferredAddonName: ownerAddon?.addon.manifest.name,
         videoId: streamTargetId,

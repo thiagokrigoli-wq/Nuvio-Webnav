@@ -67,6 +67,8 @@ interface VideoPlayerProps {
   streamName?: string;
   initialTime?: number;
   autoOpenStreamSwitcher?: boolean;
+  allowAutoFallback?: boolean;
+  streamDescription?: string;
   embeddedSubtitles?: StremioSubtitle[];
   subtitleExtra?: { videoHash?: string; videoSize?: number; filename?: string };
   streamGroups: Array<{
@@ -110,6 +112,8 @@ export function VideoPlayer({
   streamName,
   initialTime = 0,
   autoOpenStreamSwitcher = false,
+  allowAutoFallback = false,
+  streamDescription,
   embeddedSubtitles,
   subtitleExtra,
   streamGroups,
@@ -223,6 +227,8 @@ export function VideoPlayer({
         addonName,
         streamUrl,
         streamName,
+        streamFilename: subtitleExtra?.filename,
+        streamDescription,
         currentTime: forceCompleted ? d : t,
         duration: d,
         ...(forceCompleted ? { completed: true } : {}),
@@ -242,6 +248,8 @@ export function VideoPlayer({
       addonName,
       streamUrl,
       streamName,
+      subtitleExtra?.filename,
+      streamDescription,
       upsertWatchHistory,
     ],
   );
@@ -580,7 +588,7 @@ export function VideoPlayer({
   const tryAutoFallback = useCallback(
     (detailText: string): boolean => {
       markStreamFailed(streamUrl, detailText);
-      if (hasStartedPlaybackRef.current || autoFallbackCountRef.current >= 3) {
+      if (!allowAutoFallback || hasStartedPlaybackRef.current || autoFallbackCountRef.current >= 3) {
         return false;
       }
       const nextCandidate = findNextCompatibleCandidate();
@@ -599,7 +607,7 @@ export function VideoPlayer({
       onSwitchStream(nextCandidate);
       return true;
     },
-    [streamUrl, markStreamFailed, findNextCompatibleCandidate, pushToast, onSwitchStream],
+    [allowAutoFallback, streamUrl, markStreamFailed, findNextCompatibleCandidate, pushToast, onSwitchStream],
   );
   tryAutoFallbackRef.current = tryAutoFallback;
 

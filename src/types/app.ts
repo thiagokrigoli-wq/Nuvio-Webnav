@@ -23,6 +23,8 @@ export interface WatchHistoryItem {
   addonName?: string;
   streamUrl?: string;
   streamName?: string;
+  streamFilename?: string;
+  streamDescription?: string;
   currentTime: number;
   duration: number;
   progress: number; // 0 to 100

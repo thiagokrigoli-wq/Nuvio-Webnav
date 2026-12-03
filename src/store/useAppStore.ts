@@ -366,6 +366,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             addonName: prev.addonName,
             streamUrl: prev.streamUrl,
             streamName: prev.streamName,
+            streamFilename: prev.streamFilename,
+            streamDescription: prev.streamDescription,
             episodeTitle: prev.episodeTitle,
           });
         }

@@ -31,6 +31,8 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
       state: {
         streamUrl: item.streamUrl,
         streamName: item.streamName,
+        filename: item.streamFilename,
+        streamDescription: item.streamDescription,
         preferredAddonId: item.addonId,
         preferredAddonName: item.addonName,
         videoId: item.videoId,

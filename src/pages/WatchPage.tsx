@@ -24,6 +24,7 @@ function formatResumeClock(seconds: number): string {
 interface WatchLocationState {
   streamUrl?: string;
   streamName?: string;
+  streamDescription?: string;
   resumeTime?: number;
   videoId?: string;
   filename?: string;
@@ -117,6 +118,8 @@ export function WatchPage() {
   const [overrideStream, setOverrideStream] = useState<{
     url: string;
     name?: string;
+    description?: string;
+    filename?: string;
     addonId?: string;
     subtitles?: StremioSubtitle[];
   } | null>(null);
@@ -127,8 +130,13 @@ export function WatchPage() {
     settings.torrentServerEnabled || (torboxApiKey?.trim() && cors.enabled),
   );
 
-  const savedStreamUrl = navState.streamUrl ?? savedHistoryItem?.streamUrl;
+  const rawSavedStreamUrl = navState.streamUrl ?? savedHistoryItem?.streamUrl;
+  const savedStreamUrl =
+    rawSavedStreamUrl && !failedStreamUrls[rawSavedStreamUrl] ? rawSavedStreamUrl : undefined;
   const savedStreamName = navState.streamName ?? savedHistoryItem?.streamName;
+  const savedFilename = navState.filename ?? savedHistoryItem?.streamFilename;
+  const savedStreamDescription =
+    navState.streamDescription ?? savedHistoryItem?.streamDescription;
   const preferredAddonId = navState.preferredAddonId ?? savedHistoryItem?.addonId;
   const preferredAddonName = navState.preferredAddonName ?? savedHistoryItem?.addonName;
 
@@ -141,9 +149,13 @@ export function WatchPage() {
             const parsed = parseStreamMetadata(s);
             const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
             let rank = compat.score * 10;
-            const sLabel = s.name || s.description || s.title || '';
-            const matchedByName = Boolean(savedStreamName && sLabel === savedStreamName);
-            if (matchedByName) {
+            const sFilename = s.behaviorHints?.filename;
+            const sDesc = s.description || s.title || '';
+            const matchedExact = Boolean(
+              (savedFilename && sFilename && sFilename === savedFilename) ||
+                (savedStreamDescription && sDesc && sDesc === savedStreamDescription),
+            );
+            if (matchedExact) {
               rank += 80;
             }
             if (preferredAddonId && g.addon.id === preferredAddonId) {
@@ -152,14 +164,21 @@ export function WatchPage() {
             if (parsed.languages.includes('PT-BR')) {
               rank += 4;
             }
-            return { stream: s, compat, rank, matchedByName };
+            return { stream: s, compat, rank, matchedExact };
           }),
       )
       .sort((a, b) => b.rank - a.rank);
 
     if (directCandidates.length === 0) return undefined;
     return directCandidates.find((c) => c.compat.compatible) ?? directCandidates[0];
-  }, [groups, failedStreamUrls, canResolveP2p, preferredAddonId, savedStreamName]);
+  }, [
+    groups,
+    failedStreamUrls,
+    canResolveP2p,
+    preferredAddonId,
+    savedFilename,
+    savedStreamDescription,
+  ]);
 
   const fallbackPlayableStream = fallbackMatch?.stream;
 
@@ -170,6 +189,13 @@ export function WatchPage() {
     savedStreamName ??
     fallbackPlayableStream?.name ??
     fallbackPlayableStream?.description;
+  const activeStreamDescription =
+    overrideStream?.description ??
+    savedStreamDescription ??
+    fallbackPlayableStream?.description ??
+    fallbackPlayableStream?.title;
+  const activeFilename =
+    overrideStream?.filename ?? savedFilename ?? fallbackPlayableStream?.behaviorHints?.filename;
 
   const activeAddonOwner = useMemo(() => {
     if (!activeStreamUrl) return undefined;
@@ -182,7 +208,7 @@ export function WatchPage() {
   const needsSourceChoice = Boolean(
     !overrideStream &&
       !savedStreamUrl &&
-      !fallbackMatch?.matchedByName &&
+      !fallbackMatch?.matchedExact &&
       !navState.fromNextEpisode &&
       (navState.fromContinueWatching || resolvedInitialTime > 2),
   );
@@ -226,6 +252,8 @@ export function WatchPage() {
         setOverrideStream({
           url: resolved.url,
           name: stream.name || stream.description || stream.title || 'TorBox',
+          description: stream.description || stream.title,
+          filename: stream.behaviorHints?.filename,
           addonId: ownerAddon?.addon.id,
           subtitles: stream.subtitles,
         });
@@ -246,6 +274,8 @@ export function WatchPage() {
     setOverrideStream({
       url: stream.url,
       name: stream.name || stream.description || stream.title,
+      description: stream.description || stream.title,
+      filename: stream.behaviorHints?.filename,
       addonId: ownerAddon?.addon.id,
       subtitles: stream.subtitles,
     });
@@ -484,10 +514,12 @@ export function WatchPage() {
       addonName={activeAddonName}
       streamUrl={activeStreamUrl}
       streamName={activeStreamName}
+      streamDescription={activeStreamDescription}
       initialTime={resolvedInitialTime}
+      allowAutoFallback={Boolean(navState.fromNextEpisode)}
       embeddedSubtitles={overrideStream?.subtitles ?? navState.embeddedSubtitles}
       subtitleExtra={{
-        filename: navState.filename,
+        filename: activeFilename,
         videoSize: navState.videoSize,
         videoHash: navState.videoHash,
       }}
