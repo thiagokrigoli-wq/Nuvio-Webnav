@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Loader2, AlertCircle } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { useAddonStreams, useCorsConfig, useMetaDetail } from '../hooks/useStremioQueries';
 import { VideoPlayer } from '../components/player/VideoPlayer';
+import { PlayerLoadingOverlay } from '../components/player/PlayerLoadingOverlay';
 import { resolveTorboxTorrentStream } from '../services/torboxService';
 import { parseStreamMetadata } from '../services/streamParser';
 import type { StremioStream, StremioSubtitle } from '../types/stremio';
@@ -189,9 +190,19 @@ export function WatchPage() {
 
   if (!activeStreamUrl && streamsLoading) {
     return (
-      <div className="h-screen bg-black flex flex-col items-center justify-center gap-3 text-zinc-300">
-        <Loader2 className="w-8 h-8 animate-spin text-violet-400" />
-        <p className="text-sm">Preparando reprodução...</p>
+      <div className="relative h-screen bg-[#09090B]">
+        <PlayerLoadingOverlay
+          title={meta?.name ?? 'Carregando...'}
+          subtitle={
+            seasonNum !== undefined && episodeNum !== undefined
+              ? `T${seasonNum} • E${episodeNum}${currentVideo?.title || currentVideo?.name ? ` — ${currentVideo?.title || currentVideo?.name}` : ''}`
+              : undefined
+          }
+          backdropUrl={meta?.background || meta?.poster}
+          statusText="Buscando fontes nos addons..."
+          onBack={goToDetailsWithEpisode}
+          onSwitchStream={goToDetailsWithEpisode}
+        />
       </div>
     );
   }

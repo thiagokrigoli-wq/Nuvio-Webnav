@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import Hls from 'hls.js';
 import {
   ArrowLeft,
@@ -34,6 +35,7 @@ import { buildExternalPlayerUrls } from '../../services/streamParser';
 import { SubtitleOverlay } from './SubtitleOverlay';
 import { SubtitleMenu, type ActiveSubtitleOption } from './SubtitleMenu';
 import { StreamSwitcher } from './StreamSwitcher';
+import { PlayerLoadingOverlay } from './PlayerLoadingOverlay';
 
 interface VideoPlayerProps {
   metaId: string;
@@ -122,6 +124,9 @@ export function VideoPlayer({
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [useProxyForStream, setUseProxyForStream] = useState(false);
   const [noVideoTrackWarning, setNoVideoTrackWarning] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [loadingStatus, setLoadingStatus] = useState('Conectando à fonte...');
 
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [showStreamSwitcher, setShowStreamSwitcher] = useState(false);
@@ -206,6 +211,9 @@ export function VideoPlayer({
 
     setMediaError(null);
     setNoVideoTrackWarning(false);
+    setIsInitialLoading(true);
+    setIsBuffering(false);
+    setLoadingStatus('Conectando à fonte...');
     hasAppliedInitialSeekRef.current = false;
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -220,6 +228,7 @@ export function VideoPlayer({
       const target = initialTimeRef.current;
       if (hasAppliedInitialSeekRef.current || target <= 2) return;
       if (Number.isFinite(video.duration) && target < video.duration - 5) {
+        setLoadingStatus(`Retomando de ${formatClock(target)}...`);
         video.currentTime = target;
         if (Math.abs(video.currentTime - target) < 2) {
           hasAppliedInitialSeekRef.current = true;
@@ -228,15 +237,19 @@ export function VideoPlayer({
     };
 
     const onLoadedMeta = () => {
+      setLoadingStatus('Carregando buffer inicial...');
       tryApplyInitialSeek();
       video.playbackRate = playbackRate;
       void video.play().catch(() => {
         // Autoplay blocked by browser policy until user clicks play
+        setIsInitialLoading(false);
       });
     };
 
     const onCanPlay = () => {
       tryApplyInitialSeek();
+      setIsInitialLoading(false);
+      setIsBuffering(false);
     };
 
     video.addEventListener('loadedmetadata', onLoadedMeta);
@@ -488,9 +501,29 @@ export function VideoPlayer({
           e.stopPropagation();
           togglePlay();
         }}
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          setPlaying(true);
+        }}
+        onPlaying={() => {
+          setPlaying(true);
+          setIsInitialLoading(false);
+          setIsBuffering(false);
+        }}
+        onWaiting={() => {
+          setIsBuffering(true);
+        }}
+        onSeeking={() => {
+          setIsBuffering(true);
+        }}
+        onSeeked={() => {
+          setIsBuffering(false);
+        }}
+        onLoadedData={() => {
+          setIsInitialLoading(false);
+        }}
         onPause={() => {
           setPlaying(false);
+          setIsBuffering(false);
           persistProgress();
         }}
         onTimeUpdate={() => {
@@ -500,6 +533,12 @@ export function VideoPlayer({
           setCurrentTime(v.currentTime);
           if (v.buffered.length > 0) {
             setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+          }
+          if (v.readyState >= 2 && isInitialLoading) {
+            setIsInitialLoading(false);
+          }
+          if (isBuffering && v.readyState >= 3) {
+            setIsBuffering(false);
           }
           if (v.readyState >= 2 && v.currentTime > 1.2 && v.videoWidth === 0) {
             setNoVideoTrackWarning(true);
@@ -520,6 +559,8 @@ export function VideoPlayer({
           }
         }}
         onError={() => {
+          setIsInitialLoading(false);
+          setIsBuffering(false);
           const errCode = videoRef.current?.error?.code;
           const isMixedContent =
             window.location.protocol === 'https:' && streamUrl.startsWith('http://');
@@ -557,6 +598,38 @@ export function VideoPlayer({
         settings={settings.subtitleSettings}
         controlsVisible={controlsVisible}
       />
+
+      {/* Cinematic Nuvio Initial Loading Overlay */}
+      <AnimatePresence>
+        {!mediaError && isInitialLoading && (
+          <PlayerLoadingOverlay
+            title={title}
+            subtitle={
+              season !== undefined && episode !== undefined
+                ? `T${season} • E${episode}${episodeTitle ? ` — ${episodeTitle}` : ''}`
+                : streamName
+            }
+            backdropUrl={background || poster}
+            statusText={loadingStatus}
+            onBack={() => {
+              persistProgress();
+              onBack();
+            }}
+            onSwitchStream={() => setShowStreamSwitcher(true)}
+            onOpenVlc={() => openExternal('vlc')}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Mid-playback Buffering Spinner Pill */}
+      {!mediaError && !isInitialLoading && isBuffering && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+          <div className="nv-glass px-4 py-3 rounded-2xl flex items-center gap-3 shadow-2xl">
+            <div className="w-5 h-5 rounded-full border-2 border-white/15 border-t-violet-400 border-r-cyan-400 animate-spin" />
+            <span className="text-xs font-medium text-zinc-100">Carregando buffer...</span>
+          </div>
+        </div>
+      )}
 
       {/* Video Codec Unsupported Warning (Audio working, Video black) */}
       {!mediaError && noVideoTrackWarning && (
