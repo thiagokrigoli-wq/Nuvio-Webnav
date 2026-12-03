@@ -95,6 +95,7 @@ export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPl
 
     if (target === 'infuse' && mediaContext) {
       const xSuccessUrl = prepareInfuseCallback({
+        profileId: useAppStore.getState().activeProfileId ?? undefined,
         metaId: mediaContext.metaId,
         type: mediaContext.type,
         name: mediaContext.name,

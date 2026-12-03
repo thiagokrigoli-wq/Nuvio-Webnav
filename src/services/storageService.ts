@@ -1,4 +1,4 @@
-import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
 import type {
   InstalledAddon,
   NuvioBackupPayload,
@@ -99,16 +99,25 @@ export async function readFromStorage<T>(key: string): Promise<T | null> {
 }
 
 export async function writeToStorage<T>(key: string, value: T): Promise<void> {
+  let idbOk = false;
   try {
     await idbSet(key, value);
+    idbOk = true;
   } catch {
-    // Ignore IDB failures and rely on localStorage fallback
+    // Delete any stale IDB record so readFromStorage falls back to the newer localStorage value
+    try {
+      await idbDel(key);
+    } catch {
+      // Ignore cleanup failure
+    }
   }
 
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore quota exceeded in localStorage when IndexedDB succeeded
+  } catch (err) {
+    if (!idbOk) {
+      throw err;
+    }
   }
 }
 
@@ -152,17 +161,19 @@ export function setStoredActiveProfileId(profileId: string | null): void {
   }
 }
 
-export async function loadProfileData(profileId: string): Promise<ProfileData> {
+export async function loadProfileData(profileId: string, readOnly = false): Promise<ProfileData> {
   const data = await readFromStorage<ProfileData>(`${PROFILE_DATA_PREFIX}${profileId}`);
   if (!data) {
     const fresh = createDefaultProfileData();
-    await saveProfileData(profileId, fresh);
+    if (!readOnly) {
+      await saveProfileData(profileId, fresh);
+    }
     return fresh;
   }
 
   const defaults = createDefaultProfileData();
   return {
-    addons: data.addons && data.addons.length > 0 ? data.addons : defaults.addons,
+    addons: Array.isArray(data.addons) ? data.addons : defaults.addons,
     history: Array.isArray(data.history) ? data.history : [],
     watchedEpisodes: data.watchedEpisodes ?? {},
     library: Array.isArray(data.library) ? data.library : [],
@@ -181,13 +192,27 @@ export async function saveProfileData(profileId: string, data: ProfileData): Pro
   await writeToStorage(`${PROFILE_DATA_PREFIX}${profileId}`, data);
 }
 
+export async function deleteProfileData(profileId: string): Promise<void> {
+  const key = `${PROFILE_DATA_PREFIX}${profileId}`;
+  try {
+    await idbDel(key);
+  } catch {
+    // Ignore IDB deletion error
+  }
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore localStorage deletion error
+  }
+}
+
 export async function buildBackupPayload(
   profiles: UserProfile[],
   activeProfileId: string | null,
 ): Promise<NuvioBackupPayload> {
   const profileData: Record<string, ProfileData> = {};
   for (const profile of profiles) {
-    profileData[profile.id] = await loadProfileData(profile.id);
+    profileData[profile.id] = await loadProfileData(profile.id, true);
   }
   return {
     version: 1,

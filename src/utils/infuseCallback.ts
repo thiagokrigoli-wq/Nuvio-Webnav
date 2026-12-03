@@ -1,4 +1,5 @@
 export interface PendingInfuseLaunch {
+  profileId?: string;
   metaId: string;
   type: string;
   name: string;
@@ -16,6 +17,7 @@ export interface PendingInfuseLaunch {
 }
 
 export interface InfuseCallbackResult {
+  profileId?: string;
   metaId: string;
   type: string;
   name: string;
@@ -80,15 +82,19 @@ export function consumeInfuseCallbackFromLocation(): InfuseCallbackResult | null
   const rawSearch = window.location.search;
   if (!rawSearch || !rawSearch.includes('nuvio_cb=infuse')) return null;
 
-  const normalizedSearch = rawSearch.slice(1).replace(/\?/g, '&');
+  const normalizedSearch = rawSearch
+    .slice(1)
+    .replace(/\?(?=(?:lastPlayedUrl|position|playbackStatus)=)/g, '&');
   const params = new URLSearchParams(normalizedSearch);
-  const rawPos = Number(params.get('position'));
+  const rawPosStr = params.get('position');
+  const rawPos = rawPosStr !== null && rawPosStr.trim() !== '' ? Number(rawPosStr) : Number.NaN;
   const type = params.get('type') || 'movie';
   const metaId = params.get('id') || '';
   const seasonParam = params.get('s');
   const episodeParam = params.get('e');
   const videoIdParam = params.get('vid') || undefined;
-  const durParam = Number(params.get('dur'));
+  const durStr = params.get('dur');
+  const durParam = durStr !== null && durStr.trim() !== '' ? Number(durStr) : Number.NaN;
   const lastPlayedUrl = params.get('lastPlayedUrl') || undefined;
 
   let pending: PendingInfuseLaunch | null = null;
@@ -96,7 +102,16 @@ export function consumeInfuseCallbackFromLocation(): InfuseCallbackResult | null
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as PendingInfuseLaunch;
-      if (parsed && parsed.metaId === metaId && Date.now() - parsed.launchedAt < 24 * 3600 * 1000) {
+      const sameSeason = seasonParam === null || String(parsed.season ?? '') === seasonParam;
+      const sameEpisode = episodeParam === null || String(parsed.episode ?? '') === episodeParam;
+      if (
+        parsed &&
+        parsed.metaId === metaId &&
+        (!parsed.type || parsed.type === type) &&
+        sameSeason &&
+        sameEpisode &&
+        Date.now() - parsed.launchedAt < 24 * 3600 * 1000
+      ) {
         pending = parsed;
       }
     }
@@ -134,6 +149,7 @@ export function consumeInfuseCallbackFromLocation(): InfuseCallbackResult | null
   const completed = exactDuration ? rawPos / exactDuration >= 0.85 : false;
 
   return {
+    profileId: pending?.profileId,
     metaId,
     type,
     name: pending?.name || metaId,

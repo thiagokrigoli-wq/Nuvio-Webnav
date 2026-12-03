@@ -15,6 +15,7 @@ import {
   createDefaultProfileData,
   createDefaultSettings,
   DEFAULT_AVATARS,
+  deleteProfileData,
   getStoredActiveProfileId,
   loadAllProfiles,
   loadProfileData,
@@ -764,6 +765,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!state.nuvioSession) {
       await saveAllProfiles(nextProfiles);
     }
+    await deleteProfileData(profileId);
 
     if (state.activeProfileId === profileId) {
       ++syncEpoch;

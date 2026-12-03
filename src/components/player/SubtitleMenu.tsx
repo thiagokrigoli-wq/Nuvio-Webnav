@@ -48,7 +48,7 @@ export function SubtitleMenu({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-20 right-4 z-40 w-[340px] sm:w-[390px] max-h-[70vh] rounded-2xl nv-glass shadow-2xl flex flex-col overflow-hidden"
+      className="absolute bottom-20 left-3 right-3 sm:left-auto sm:right-4 z-40 sm:w-[390px] max-h-[70vh] rounded-2xl nv-glass shadow-2xl flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
         <h3 className="text-sm font-semibold text-white">Legendas & Sincronização</h3>

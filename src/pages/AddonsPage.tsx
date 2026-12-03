@@ -162,7 +162,7 @@ export function AddonsPage() {
 
           return (
             <div
-              key={`${addon.id}-${idx}`}
+              key={addon.id || addon.transportUrl}
               className={`nv-surface rounded-2xl p-4 sm:p-5 transition-all space-y-3 ${
                 addon.enabled ? 'border-white/[0.09]' : 'opacity-60 border-white/[0.04]'
               }`}

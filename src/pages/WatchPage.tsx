@@ -342,7 +342,7 @@ export function WatchPage() {
       : pickerEntries;
 
     return (
-      <div className="min-h-screen bg-[#09090B] text-white">
+      <div className="min-h-[100dvh] bg-[#09090B] text-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
@@ -478,7 +478,7 @@ export function WatchPage() {
 
   if (!activeStreamUrl && streamsLoading) {
     return (
-      <div className="relative h-screen bg-[#09090B]">
+      <div className="relative h-[100dvh] bg-[#09090B]">
         <PlayerLoadingOverlay
           title={meta?.name ?? 'Carregando...'}
           subtitle={
@@ -497,7 +497,7 @@ export function WatchPage() {
 
   if (!activeStreamUrl) {
     return (
-      <div className="h-screen bg-[#09090B] flex flex-col items-center justify-center p-6 text-center space-y-4">
+      <div className="h-[100dvh] bg-[#09090B] flex flex-col items-center justify-center p-6 text-center space-y-4">
         <AlertCircle className="w-10 h-10 text-rose-400" />
         <h1 className="text-lg font-bold text-white">Nenhum stream direto encontrado</h1>
         <p className="text-sm text-zinc-400 max-w-md">
@@ -534,7 +534,9 @@ export function WatchPage() {
       streamSourceVerified={Boolean(overrideStream || hasVerifiedSavedUrl)}
       initialTime={resolvedInitialTime}
       allowAutoFallback={Boolean(navState.fromNextEpisode)}
-      embeddedSubtitles={overrideStream?.subtitles ?? navState.embeddedSubtitles}
+      embeddedSubtitles={
+        overrideStream?.subtitles ?? navState.embeddedSubtitles ?? fallbackPlayableStream?.subtitles
+      }
       subtitleExtra={{
         filename: activeFilename,
         videoSize: navState.videoSize,

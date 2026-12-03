@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { X, Check, Loader2, CheckCircle2 } from 'lucide-react';
 import type { StremioStream } from '../../types/stremio';
 import type { InstalledAddon } from '../../types/app';
@@ -37,6 +37,12 @@ export function StreamSwitcher({
 
   const [selectedAddonId, setSelectedAddonId] = useState<string>('all');
   const [onlyCompatible, setOnlyCompatible] = useState(false);
+
+  useEffect(() => {
+    if (selectedAddonId !== 'all' && !groups.some((g) => g.addon.id === selectedAddonId)) {
+      setSelectedAddonId('all');
+    }
+  }, [groups, selectedAddonId]);
 
   const addonCounts = useMemo(
     () =>

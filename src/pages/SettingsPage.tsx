@@ -98,29 +98,54 @@ export function SettingsPage() {
   };
 
   useEffect(() => {
+    setProxyUrl(settings.corsProxyUrl);
+  }, [settings.corsProxyUrl]);
+
+  useEffect(() => {
+    setTorrentUrl(settings.torrentServerUrl);
+  }, [settings.torrentServerUrl]);
+
+  useEffect(() => {
     setTorboxKeyInput(settings.torboxApiKey);
   }, [settings.torboxApiKey]);
 
   useEffect(() => {
     if (!torboxDeviceAuth) return;
+    let cancelled = false;
+    let inFlight = false;
+    const intervalMs = Math.max(2000, torboxDeviceAuth.intervalSeconds * 1000);
     const timer = window.setInterval(async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
         const result = await redeemTorboxDeviceAuth(torboxDeviceAuth.deviceCode, cors);
+        if (cancelled) return;
         if (result.status === 'authorized') {
           window.clearInterval(timer);
           setTorboxDeviceAuth(null);
           setTorboxKeyInput(result.apiKey);
           await updateSettings({ torboxApiKey: result.apiKey });
           const check = await validateTorboxApiKey(result.apiKey, cors);
-          if (check.email) setTorboxEmail(check.email);
+          if (!cancelled && check.email) setTorboxEmail(check.email);
           pushToast('TorBox conectado e sincronizado!', 'success');
         }
-      } catch {
-        // Keep polling until user cancels or code expires
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : '';
+        if (/expir|invalid|404|410|denied|cancel/i.test(msg)) {
+          window.clearInterval(timer);
+          setTorboxDeviceAuth(null);
+          pushToast(msg || 'Código de dispositivo TorBox expirado ou inválido.', 'error');
+        }
+      } finally {
+        inFlight = false;
       }
-    }, torboxDeviceAuth.intervalSeconds * 1000);
+    }, intervalMs);
 
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [torboxDeviceAuth, cors, updateSettings, pushToast]);
 
   const handleSaveTorboxKey = async (e: React.FormEvent) => {

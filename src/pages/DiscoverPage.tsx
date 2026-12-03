@@ -9,6 +9,7 @@ export function DiscoverPage() {
   const [selectedKey, setSelectedKey] = useState<string>('');
   const [selectedGenre, setSelectedGenre] = useState<string>('');
   const [skip, setSkip] = useState(0);
+  const [skipStack, setSkipStack] = useState<number[]>([]);
 
   const availableTypes = useMemo(() => {
     const set = new Set<string>();
@@ -34,6 +35,7 @@ export function DiscoverPage() {
         setSelectedKey(`${first.addon.id}::${first.type}::${first.id}`);
         setSelectedGenre('');
         setSkip(0);
+        setSkipStack([]);
       }
     }
   }, [filteredCatalogs, selectedKey]);
@@ -109,6 +111,7 @@ export function DiscoverPage() {
                 setSelectedKey(e.target.value);
                 setSelectedGenre('');
                 setSkip(0);
+                setSkipStack([]);
               }}
               className="px-3.5 py-2 rounded-xl bg-[#09090B] border border-white/10 text-xs sm:text-sm text-white focus:outline-none focus:border-violet-500"
             >
@@ -129,6 +132,7 @@ export function DiscoverPage() {
               onChange={(e) => {
                 setSelectedGenre(e.target.value);
                 setSkip(0);
+                setSkipStack([]);
               }}
               className="px-3.5 py-2 rounded-xl bg-[#09090B] border border-white/10 text-xs sm:text-sm text-white focus:outline-none focus:border-violet-500"
             >
@@ -173,17 +177,24 @@ export function DiscoverPage() {
             <div className="flex items-center justify-center gap-3 pt-4">
               <button
                 type="button"
-                disabled={skip === 0}
-                onClick={() => setSkip((s) => Math.max(0, s - 50))}
+                disabled={skip === 0 && skipStack.length === 0}
+                onClick={() => {
+                  const prevSkip = skipStack[skipStack.length - 1] ?? 0;
+                  setSkipStack((stack) => stack.slice(0, -1));
+                  setSkip(prevSkip);
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-sm text-white"
               >
                 <ChevronLeft className="w-4 h-4" /> Anterior
               </button>
-              <span className="text-xs text-zinc-400">Página {Math.floor(skip / 50) + 1}</span>
+              <span className="text-xs text-zinc-400">Página {skipStack.length + 1}</span>
               <button
                 type="button"
                 disabled={metas.length < 20}
-                onClick={() => setSkip((s) => s + metas.length)}
+                onClick={() => {
+                  setSkipStack((stack) => [...stack, skip]);
+                  setSkip((s) => s + metas.length);
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-sm text-white"
               >
                 Próxima <ChevronRight className="w-4 h-4" />

@@ -11,6 +11,12 @@ export function HeroBanner({ items }: { items: StremioMetaPreview[] }) {
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
+    if (featured.length > 0 && index >= featured.length) {
+      setIndex(0);
+    }
+  }, [featured.length, index]);
+
+  useEffect(() => {
     if (featured.length <= 1) return;
     const timer = setInterval(() => {
       setIndex((prev) => (prev + 1) % featured.length);

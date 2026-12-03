@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAppStore } from './store/useAppStore';
-import { consumeInfuseCallbackFromLocation, type InfuseCallbackResult } from './utils/infuseCallback';
+import { consumeInfuseCallbackFromLocation } from './utils/infuseCallback';
 import { AppShell } from './components/layout/AppShell';
 import { ProfilesPage } from './pages/ProfilesPage';
 import { HomePage } from './pages/HomePage';
@@ -37,23 +37,24 @@ function AppContent() {
   const navigate = useNavigate();
   const initialized = useAppStore((s) => s.initialized);
   const profileSelectedThisSession = useAppStore((s) => s.profileSelectedThisSession);
+  const activeProfileId = useAppStore((s) => s.activeProfileId);
   const init = useAppStore((s) => s.init);
   const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
   const pushToast = useAppStore((s) => s.pushToast);
-
-  const pendingCallbackRef = useRef<InfuseCallbackResult | null | undefined>(undefined);
-  if (pendingCallbackRef.current === undefined) {
-    pendingCallbackRef.current = consumeInfuseCallbackFromLocation();
-  }
 
   useEffect(() => {
     void init();
   }, [init]);
 
   useEffect(() => {
-    const cb = pendingCallbackRef.current;
-    if (!cb || !initialized || !profileSelectedThisSession) return;
-    pendingCallbackRef.current = null;
+    if (!initialized || !profileSelectedThisSession) return;
+    const cb = consumeInfuseCallbackFromLocation();
+    if (!cb) return;
+
+    if (cb.profileId && activeProfileId && cb.profileId !== activeProfileId) {
+      pushToast('Callback do Infuse ignorado porque outro perfil foi selecionado.', 'info');
+      return;
+    }
 
     void upsertWatchHistory({
       id: cb.metaId,
@@ -82,7 +83,7 @@ function AppContent() {
         autoFocusStreams: true,
       },
     });
-  }, [initialized, profileSelectedThisSession, upsertWatchHistory, pushToast, navigate]);
+  }, [initialized, profileSelectedThisSession, activeProfileId, upsertWatchHistory, pushToast, navigate]);
 
   if (!initialized) {
     return (

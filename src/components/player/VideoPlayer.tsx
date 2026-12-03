@@ -39,7 +39,6 @@ import {
   parseStreamMetadata,
 } from '../../services/streamParser';
 import {
-  enterImmersivePlayerMode,
   exitImmersivePlayerMode,
   isAppleMobileDevice,
   isMobileViewport,
@@ -434,6 +433,16 @@ export function VideoPlayer({
   // Keyboard shortcuts inside player
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       const video = videoRef.current;
       if (!video) return;
       if (e.key === ' ' || e.key === 'k') {
@@ -443,7 +452,8 @@ export function VideoPlayer({
         pokeControls();
       } else if (e.key === 'ArrowRight' || e.key === 'l') {
         e.preventDefault();
-        video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+        const maxDur = Number.isFinite(video.duration) ? video.duration : video.currentTime + 10;
+        video.currentTime = Math.min(maxDur, video.currentTime + 10);
         pokeControls();
       } else if (e.key === 'ArrowLeft' || e.key === 'j') {
         e.preventDefault();
@@ -473,21 +483,26 @@ export function VideoPlayer({
   }, [onBack, persistProgress, pokeControls, showSpeedMenu, showStreamSwitcher, showSubMenu]);
 
   useEffect(() => {
+    const videoEl = videoRef.current as (HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }) | null;
     const onFsChange = () => {
-      const active = Boolean(document.fullscreenElement);
+      const active = Boolean(document.fullscreenElement || videoEl?.webkitDisplayingFullscreen);
       setIsFullscreen(active);
       if (active) {
         void lockLandscapeOrientation();
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    videoEl?.addEventListener('webkitbeginfullscreen', onFsChange);
+    videoEl?.addEventListener('webkitendfullscreen', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      videoEl?.removeEventListener('webkitbeginfullscreen', onFsChange);
+      videoEl?.removeEventListener('webkitendfullscreen', onFsChange);
+    };
   }, []);
 
   useEffect(() => {
-    if (!document.fullscreenElement) {
-      void enterImmersivePlayerMode(containerRef.current);
-    } else {
+    if (document.fullscreenElement) {
       void lockLandscapeOrientation();
     }
     return () => {
@@ -500,9 +515,6 @@ export function VideoPlayer({
     if (!video) return;
     if (video.paused) {
       void video.play();
-      if (isMobileViewport() && !document.fullscreenElement) {
-        void togglePlayerFullscreen(containerRef.current, video);
-      }
     } else {
       video.pause();
     }
@@ -512,7 +524,8 @@ export function VideoPlayer({
   const skipBy = (delta: number) => {
     const video = videoRef.current;
     if (!video) return;
-    video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+    const maxDur = Number.isFinite(video.duration) ? video.duration : video.currentTime + Math.max(0, delta);
+    video.currentTime = Math.max(0, Math.min(maxDur, video.currentTime + delta));
     pokeControls();
   };
 
@@ -687,6 +700,7 @@ export function VideoPlayer({
       const resumeSeconds =
         currentTimeRef.current > 5 ? currentTimeRef.current : initialTimeRef.current;
       const xSuccessUrl = prepareInfuseCallback({
+        profileId: useAppStore.getState().activeProfileId ?? undefined,
         metaId,
         type,
         name: title,
@@ -755,7 +769,7 @@ export function VideoPlayer({
         setShowSpeedMenu(false);
         pokeControls();
       }}
-      className="relative w-full h-screen bg-black select-none overflow-hidden flex items-center justify-center"
+      className="relative w-full h-[100dvh] bg-black select-none overflow-hidden flex items-center justify-center"
     >
       <video
         ref={videoRef}
@@ -764,6 +778,14 @@ export function VideoPlayer({
         preload="auto"
         onClick={(e) => {
           e.stopPropagation();
+          if (isMobileViewport()) {
+            if (controlsVisible) {
+              setControlsVisible(false);
+            } else {
+              pokeControls();
+            }
+            return;
+          }
           togglePlay();
         }}
         onPlay={() => {
@@ -1321,6 +1343,53 @@ export function VideoPlayer({
         </div>
       </div>
 
+      {/* Mobile Center Touch Controls Overlay */}
+      {!mediaError && !isInitialLoading && !isBuffering && !hasEnded && controlsVisible && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            if (isMobileViewport()) {
+              setControlsVisible(false);
+            }
+          }}
+          className="md:hidden absolute inset-0 z-10 flex items-center justify-center gap-8 pointer-events-auto"
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              skipBy(-10);
+            }}
+            className="p-3.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white active:scale-95 transition-transform"
+            aria-label="Voltar 10 segundos"
+          >
+            <RotateCcw className="w-6 h-6" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlay();
+            }}
+            className="p-5 rounded-full bg-white/95 text-black shadow-2xl active:scale-95 transition-transform"
+            aria-label={playing ? 'Pausar' : 'Reproduzir'}
+          >
+            {playing ? <Pause className="w-7 h-7 fill-black" /> : <Play className="w-7 h-7 fill-black ml-0.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              skipBy(10);
+            }}
+            className="p-3.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white active:scale-95 transition-transform"
+            aria-label="Avançar 10 segundos"
+          >
+            <RotateCw className="w-6 h-6" />
+          </button>
+        </div>
+      )}
+
       {/* Bottom Controls */}
       <div
         onClick={(e) => e.stopPropagation()}
@@ -1343,7 +1412,7 @@ export function VideoPlayer({
             <input
               type="range"
               min={0}
-              max={duration || 100}
+              max={duration > 0 ? duration : Math.max(currentTime, 100)}
               step={0.5}
               value={currentTime}
               onChange={(e) => {
@@ -1452,6 +1521,7 @@ export function VideoPlayer({
               <button
                 type="button"
                 onClick={() => {
+                  pokeControls();
                   setShowSpeedMenu((v) => !v);
                   setShowSubMenu(false);
                   setShowStreamSwitcher(false);
@@ -1489,6 +1559,7 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={() => {
+                pokeControls();
                 setShowStreamSwitcher((v) => !v);
                 setShowSubMenu(false);
                 setShowSpeedMenu(false);
@@ -1506,6 +1577,7 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={() => {
+                pokeControls();
                 setShowSubMenu((v) => !v);
                 setShowStreamSwitcher(false);
                 setShowSpeedMenu(false);

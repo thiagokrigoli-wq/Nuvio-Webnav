@@ -3,7 +3,6 @@ import { Layers, Play, X } from 'lucide-react';
 import type { WatchHistoryItem } from '../../types/app';
 import { useAppStore } from '../../store/useAppStore';
 import { useMetaDetail } from '../../hooks/useStremioQueries';
-import { enterImmersivePlayerMode } from '../../utils/fullscreen';
 
 export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
   const navigate = useNavigate();
@@ -25,10 +24,6 @@ export function ContinueWatchingCard({ item }: { item: WatchHistoryItem }) {
       : `/watch/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}`;
 
   const handleResume = (forceSourceChoice = false) => {
-    if (!forceSourceChoice && hasVerifiedSource) {
-      void enterImmersivePlayerMode();
-    }
-
     navigate(watchPath, {
       state: {
         streamUrl: !forceSourceChoice && hasVerifiedSource ? item.streamUrl : undefined,

@@ -4,6 +4,7 @@ type LockableScreenOrientation = ScreenOrientation & {
 };
 
 type WebkitVideoElement = HTMLVideoElement & {
+  webkitDisplayingFullscreen?: boolean;
   webkitEnterFullscreen?: () => void;
   webkitExitFullscreen?: () => void;
 };
@@ -77,6 +78,12 @@ export async function togglePlayerFullscreen(
 ): Promise<void> {
   const webkitVideo = videoEl as WebkitVideoElement | null;
   if (!containerEl) return;
+
+  if (webkitVideo?.webkitDisplayingFullscreen) {
+    webkitVideo.webkitExitFullscreen?.();
+    unlockOrientation();
+    return;
+  }
 
   if (!document.fullscreenElement) {
     if (typeof containerEl.requestFullscreen === 'function') {

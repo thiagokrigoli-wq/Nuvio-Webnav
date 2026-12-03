@@ -27,7 +27,6 @@ import {
   parseStreamMetadata,
 } from '../services/streamParser';
 import { checkTorboxCachedHashes, resolveTorboxTorrentStream } from '../services/torboxService';
-import { enterImmersivePlayerMode, exitImmersivePlayerMode } from '../utils/fullscreen';
 import type { StremioStream, StremioVideo } from '../types/stremio';
 
 export function DetailsPage() {
@@ -82,7 +81,20 @@ export function DetailsPage() {
   useEffect(() => {
     didInitEpisodeRef.current = false;
     setSelectedVideo(null);
-  }, [id]);
+    setSelectedSeason(navState.season ?? latestTitleHistory?.season ?? 1);
+    setAddonFilter('all');
+    setOnlyCompatible(false);
+    setP2pStreamModal(null);
+    setTorboxCachedMap({});
+    // Intentionally only reset on title navigation change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, id]);
+
+  useEffect(() => {
+    if (navState.season !== undefined || navState.episode !== undefined) {
+      didInitEpisodeRef.current = false;
+    }
+  }, [navState.season, navState.episode]);
 
   useEffect(() => {
     if (seasons.length === 0) return;
@@ -186,10 +198,13 @@ export function DetailsPage() {
   }, [torboxInfoHashesKey, settings.torboxApiKey, cors.enabled, cors.proxyUrl]);
 
   useEffect(() => {
-    if ((location.state as { autoFocusStreams?: boolean } | null)?.autoFocusStreams) {
+    if (
+      !metaLoading &&
+      (location.state as { autoFocusStreams?: boolean } | null)?.autoFocusStreams
+    ) {
       streamsSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [location.state]);
+  }, [location.state, metaLoading]);
 
   const isInLibrary = library.some((item) => item.id === id && item.type === type);
 
@@ -240,7 +255,6 @@ export function DetailsPage() {
     if (!stream.url && stream.infoHash) {
       const torboxKey = settings.torboxApiKey?.trim();
       if (torboxKey) {
-        void enterImmersivePlayerMode();
         setResolvingTorbox(true);
         try {
           const epSeason = type === 'series' ? (selectedVideo?.season ?? selectedSeason) : undefined;
@@ -280,7 +294,6 @@ export function DetailsPage() {
           });
           return;
         } catch (err) {
-          void exitImmersivePlayerMode();
           pushToast(
             err instanceof Error ? err.message : 'Erro ao resolver stream via TorBox.',
             'error',
@@ -294,7 +307,6 @@ export function DetailsPage() {
       if (settings.torrentServerEnabled && settings.torrentServerUrl.trim()) {
         const localHttpUrl = buildLocalTorrentStreamUrl(stream, settings.torrentServerUrl);
         if (localHttpUrl) {
-          void enterImmersivePlayerMode();
           const watchPath =
             type === 'series' && selectedVideo
               ? `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${selectedVideo.season ?? selectedSeason}/${selectedVideo.episode ?? selectedVideo.number ?? 1}`
@@ -333,7 +345,6 @@ export function DetailsPage() {
       return;
     }
 
-    void enterImmersivePlayerMode();
     const watchPath =
       type === 'series' && selectedVideo
         ? `/watch/${encodeURIComponent(type)}/${encodeURIComponent(id)}/${selectedVideo.season ?? selectedSeason}/${selectedVideo.episode ?? selectedVideo.number ?? 1}`
@@ -517,9 +528,6 @@ export function DetailsPage() {
                     const hasVerified = Boolean(
                       latestTitleHistory.streamSourceVerified && latestTitleHistory.streamUrl,
                     );
-                    if (hasVerified) {
-                      void enterImmersivePlayerMode();
-                    }
                     const watchPath =
                       type === 'series' &&
                       latestTitleHistory.season !== undefined &&
