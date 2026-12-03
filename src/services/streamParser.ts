@@ -1,4 +1,8 @@
-import type { ParsedStreamInfo } from '../types/app';
+import type {
+  ParsedStreamInfo,
+  PreferredStreamLanguage,
+  PreferredStreamQuality,
+} from '../types/app';
 import type { StremioStream } from '../types/stremio';
 import { isAppleMobileDevice } from '../utils/fullscreen';
 
@@ -355,6 +359,85 @@ export function evaluateStreamCompatibility(
   }
 
   return { compatible: true, level: 'compatible', score: 3 };
+}
+
+export interface StreamPreferenceOptions {
+  preferredAudioLanguage?: PreferredStreamLanguage;
+  preferredQuality?: PreferredStreamQuality;
+}
+
+export function matchesPreferredLanguage(
+  parsed: ParsedStreamInfo,
+  prefLang?: PreferredStreamLanguage,
+): boolean {
+  if (!prefLang || prefLang === 'any') return false;
+  if (prefLang === 'PT-BR') {
+    return (
+      parsed.languages.includes('PT-BR') ||
+      parsed.languages.includes('DUAL') ||
+      parsed.languages.includes('MULTI')
+    );
+  }
+  if (prefLang === 'DUAL') {
+    return (
+      parsed.languages.includes('DUAL') ||
+      parsed.languages.includes('MULTI') ||
+      parsed.languages.includes('PT-BR')
+    );
+  }
+  if (prefLang === 'ENG') {
+    return (
+      parsed.languages.includes('ENG') ||
+      parsed.languages.includes('DUAL') ||
+      parsed.languages.includes('MULTI')
+    );
+  }
+  return false;
+}
+
+export function scoreStreamPreference(
+  stream: StremioStream,
+  parsed: ParsedStreamInfo,
+  canResolveP2p = false,
+  prefs?: StreamPreferenceOptions,
+): number {
+  const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
+  let total = compat.score * 100;
+
+  if (compat.compatible) {
+    if (parsed.isCached && !parsed.isUncachedDebrid) {
+      total += 25;
+    }
+
+    const prefLang = prefs?.preferredAudioLanguage;
+    if (prefLang && prefLang !== 'any') {
+      if (prefLang === 'PT-BR') {
+        if (parsed.languages.includes('PT-BR')) total += 40;
+        else if (parsed.languages.includes('DUAL') || parsed.languages.includes('MULTI')) total += 28;
+      } else if (prefLang === 'DUAL') {
+        if (parsed.languages.includes('DUAL') || parsed.languages.includes('MULTI')) total += 40;
+        else if (parsed.languages.includes('PT-BR')) total += 24;
+      } else if (prefLang === 'ENG') {
+        if (parsed.languages.includes('ENG')) total += 40;
+        else if (parsed.languages.includes('DUAL') || parsed.languages.includes('MULTI')) total += 24;
+      }
+    }
+
+    const prefQuality = prefs?.preferredQuality ?? 'auto';
+    if (prefQuality === 'auto') {
+      if (parsed.resolution === '1080p') total += 8;
+      else if (parsed.resolution === '4K') total += 6;
+      else if (parsed.resolution === '720p') total += 4;
+    } else if (parsed.resolution === prefQuality) {
+      total += 20;
+    } else if (prefQuality === '4K' && parsed.resolution === '1080p') {
+      total += 8;
+    } else if (prefQuality === '1080p' && parsed.resolution === '720p') {
+      total += 6;
+    }
+  }
+
+  return total;
 }
 
 export interface ExternalPlayerOptions {

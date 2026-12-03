@@ -175,29 +175,31 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0D0D11]/95 backdrop-blur-2xl border-t border-white/[0.08] px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0D0D11]/95 backdrop-blur-2xl border-t border-white/[0.08] px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-0.5 overflow-x-auto no-scrollbar">
         {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
             className={({ isActive }) =>
-              `shrink-0 flex flex-col items-center gap-0.5 px-2.5 py-1.5 rounded-xl text-[10px] font-medium transition-colors ${
+              `min-w-0 flex-1 flex flex-col items-center gap-0.5 px-1 py-1.5 rounded-xl text-[10px] font-medium transition-colors ${
                 isActive ? 'text-violet-400' : 'text-zinc-400 hover:text-zinc-200'
               }`
             }
           >
-            <Icon className="w-5 h-5" />
-            <span>{label}</span>
+            <Icon className="w-5 h-5 shrink-0" />
+            <span className="truncate max-w-full">
+              {label === 'Configurações' ? 'Ajustes' : label}
+            </span>
           </NavLink>
         ))}
         <button
           type="button"
           onClick={switchProfileScreen}
-          className="shrink-0 flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-medium text-zinc-400 hover:text-zinc-200"
+          className="min-w-0 flex-1 flex flex-col items-center gap-0.5 px-1 py-1 rounded-xl text-[10px] font-medium text-zinc-400 hover:text-zinc-200"
         >
           <span className="text-base leading-none">{activeProfile?.avatarEmoji ?? '🎬'}</span>
-          <span>Perfil</span>
+          <span className="truncate max-w-full">Perfil</span>
         </button>
       </nav>
 

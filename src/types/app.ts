@@ -56,6 +56,10 @@ export interface SubtitleSettings {
   edgeStyle: 'shadow' | 'outline' | 'none';
 }
 
+export type PreferredStreamLanguage = 'PT-BR' | 'DUAL' | 'ENG' | 'any';
+export type PreferredStreamQuality = 'auto' | '4K' | '1080p' | '720p';
+export type AutoSubtitleLanguage = 'pob' | 'por' | 'eng' | 'spa' | 'off';
+
 export interface ProfileSettings {
   corsProxyEnabled: boolean;
   corsProxyUrl: string;
@@ -64,6 +68,9 @@ export interface ProfileSettings {
   torboxApiKey: string;
   autoPlayNextEpisode: boolean;
   defaultPlaybackRate: number;
+  preferredAudioLanguage?: PreferredStreamLanguage;
+  preferredQuality?: PreferredStreamQuality;
+  autoSubtitleLanguage?: AutoSubtitleLanguage;
   subtitleSettings: SubtitleSettings;
 }
 

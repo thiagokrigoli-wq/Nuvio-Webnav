@@ -28,7 +28,12 @@ import {
   validateTorboxApiKey,
   type TorboxDeviceAuth,
 } from '../services/torboxService';
-import type { NuvioBackupPayload } from '../types/app';
+import type {
+  AutoSubtitleLanguage,
+  NuvioBackupPayload,
+  PreferredStreamLanguage,
+  PreferredStreamQuality,
+} from '../types/app';
 
 export function SettingsPage() {
   const settings = useAppStore((s) => s.profileData.settings);
@@ -557,13 +562,13 @@ export function SettingsPage() {
       </section>
 
       {/* Player Preferences */}
-      <section className="nv-surface rounded-2xl p-5 space-y-4">
+      <section className="nv-surface rounded-2xl p-5 space-y-5">
         <h2 className="text-base font-semibold text-white flex items-center gap-2">
           <Play className="w-4 h-4 text-violet-400" />
-          Reprodução
+          Reprodução &amp; Preferências
         </h2>
 
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-4">
           <div>
             <p className="text-sm text-zinc-200">Autoplay no Próximo Episódio</p>
             <p className="text-xs text-zinc-500">Avança automaticamente quando o episódio termina.</p>
@@ -577,6 +582,69 @@ export function SettingsPage() {
             />
             <div className="w-11 h-6 bg-zinc-700 rounded-full peer peer-checked:bg-violet-600 after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full" />
           </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-white/[0.07]">
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1.5">
+              Idioma Preferido dos Streams
+            </label>
+            <select
+              value={settings.preferredAudioLanguage ?? 'PT-BR'}
+              onChange={(e) =>
+                void updateSettings({
+                  preferredAudioLanguage: e.target.value as PreferredStreamLanguage,
+                })
+              }
+              className="w-full h-[42px] px-3 rounded-xl bg-[#09090B] border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500"
+            >
+              <option value="PT-BR">PT-BR / Dublado</option>
+              <option value="DUAL">Dual Áudio / Multi</option>
+              <option value="ENG">Inglês / Original</option>
+              <option value="any">Qualquer idioma</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1.5">
+              Qualidade Preferida
+            </label>
+            <select
+              value={settings.preferredQuality ?? 'auto'}
+              onChange={(e) =>
+                void updateSettings({
+                  preferredQuality: e.target.value as PreferredStreamQuality,
+                })
+              }
+              className="w-full h-[42px] px-3 rounded-xl bg-[#09090B] border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500"
+            >
+              <option value="auto">Automática (1080p / 4K)</option>
+              <option value="4K">4K / 2160p</option>
+              <option value="1080p">Full HD 1080p</option>
+              <option value="720p">HD 720p (econômica)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1.5">
+              Legenda Automática ao Iniciar
+            </label>
+            <select
+              value={settings.autoSubtitleLanguage ?? 'pob'}
+              onChange={(e) =>
+                void updateSettings({
+                  autoSubtitleLanguage: e.target.value as AutoSubtitleLanguage,
+                })
+              }
+              className="w-full h-[42px] px-3 rounded-xl bg-[#09090B] border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500"
+            >
+              <option value="pob">Português (Brasil)</option>
+              <option value="por">Português (Portugal)</option>
+              <option value="eng">Inglês</option>
+              <option value="spa">Espanhol</option>
+              <option value="off">Desativada</option>
+            </select>
+          </div>
         </div>
       </section>
 

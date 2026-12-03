@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { Upload, X, Check, Clock, Loader2 } from 'lucide-react';
 import type { AddonSubtitleResult } from '../../hooks/useStremioQueries';
-import type { SubtitleSettings } from '../../types/app';
+import type { AutoSubtitleLanguage, SubtitleSettings } from '../../types/app';
 import { useAppStore } from '../../store/useAppStore';
 
 export interface ActiveSubtitleOption {
@@ -36,8 +36,10 @@ export function SubtitleMenu({
   onUploadLocalFile,
 }: SubtitleMenuProps) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const subtitleSettings = useAppStore((s) => s.profileData.settings.subtitleSettings);
+  const settings = useAppStore((s) => s.profileData.settings);
+  const subtitleSettings = settings.subtitleSettings;
   const updateSubtitleSettings = useAppStore((s) => s.updateSubtitleSettings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
 
   if (!open) return null;
 
@@ -48,7 +50,7 @@ export function SubtitleMenu({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-20 left-3 right-3 sm:left-auto sm:right-4 z-40 sm:w-[390px] max-h-[70vh] rounded-2xl nv-glass shadow-2xl flex flex-col overflow-hidden"
+      className="absolute bottom-20 left-3 right-3 sm:left-auto sm:right-4 z-40 sm:w-[390px] max-h-[70vh] rounded-2xl bg-[#0F0F14]/95 backdrop-blur-2xl border border-white/15 shadow-2xl flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
         <h3 className="text-sm font-semibold text-white">Legendas & Sincronização</h3>
@@ -87,6 +89,25 @@ export function SubtitleMenu({
               }}
               className="hidden"
             />
+          </div>
+
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+            <span className="text-zinc-400 text-[11px]">Automática ao iniciar</span>
+            <select
+              value={settings.autoSubtitleLanguage ?? 'pob'}
+              onChange={(e) =>
+                void updateSettings({
+                  autoSubtitleLanguage: e.target.value as AutoSubtitleLanguage,
+                })
+              }
+              className="bg-[#09090B] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white focus:outline-none focus:border-violet-500"
+            >
+              <option value="pob">PT-BR</option>
+              <option value="por">PT-PT</option>
+              <option value="eng">Inglês</option>
+              <option value="spa">Espanhol</option>
+              <option value="off">Desativada</option>
+            </select>
           </div>
 
           <div className="space-y-1 max-h-44 overflow-y-auto pr-1">

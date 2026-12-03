@@ -4,6 +4,7 @@ import {
   buildExternalPlayerUrls,
   buildMagnetUrl,
   evaluateStreamCompatibility,
+  matchesPreferredLanguage,
   parseStreamMetadata,
 } from '../../services/streamParser';
 import { Badge } from '../ui/Toast';
@@ -43,6 +44,7 @@ export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPl
 
   const parsed = parseStreamMetadata(stream);
   const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
+  const isPreferredLang = matchesPreferredLanguage(parsed, settings.preferredAudioLanguage);
   const failedReason = stream.url ? failedStreamUrls[stream.url] : undefined;
   const effectiveCompatible = !failedReason && compat.compatible;
   const playableUrl = stream.url ?? stream.externalUrl;
@@ -219,7 +221,7 @@ export function StreamItem({ stream, addonName, torboxCached, mediaContext, onPl
             {parsed.sizeLabel && <Badge>{parsed.sizeLabel}</Badge>}
             {parsed.seeders !== undefined && <Badge>👤 {parsed.seeders}</Badge>}
             {parsed.languages.map((lang) => (
-              <Badge key={lang} variant="default">
+              <Badge key={lang} variant={isPreferredLang ? 'primary' : 'default'}>
                 {lang}
               </Badge>
             ))}

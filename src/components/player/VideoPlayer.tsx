@@ -28,6 +28,7 @@ import { useAddonSubtitles, useCorsConfig } from '../../hooks/useStremioQueries'
 import {
   createVttBlobUrl,
   fetchAndParseSubtitle,
+  findPreferredSubtitle,
   parseSubtitleText,
   type SubtitleCue,
 } from '../../services/subtitleService';
@@ -37,6 +38,7 @@ import {
   evaluateStreamCompatibility,
   isHlsStreamUrl,
   parseStreamMetadata,
+  scoreStreamPreference,
 } from '../../services/streamParser';
 import {
   exitImmersivePlayerMode,
@@ -149,6 +151,8 @@ export function VideoPlayer({
   const remoteVttUrlRef = useRef<string | null>(null);
   const localVttUrlsRef = useRef<string[]>([]);
   const subRequestIdRef = useRef(0);
+  const manualSubChoiceRef = useRef(false);
+  const autoSubTriedRef = useRef<Set<string>>(new Set());
 
   const upsertWatchHistory = useAppStore((s) => s.upsertWatchHistory);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -285,6 +289,8 @@ export function VideoPlayer({
 
   useEffect(() => {
     setUseProxyForStream(false);
+    manualSubChoiceRef.current = false;
+    autoSubTriedRef.current.clear();
   }, [streamUrl]);
 
   // Auto-hide controls
@@ -566,68 +572,114 @@ export function VideoPlayer({
     }
   };
 
-  const handleSelectSubtitle = async (option: ActiveSubtitleOption | null) => {
-    const reqId = ++subRequestIdRef.current;
-    const clearRemoteUrl = () => {
-      if (remoteVttUrlRef.current) {
-        URL.revokeObjectURL(remoteVttUrlRef.current);
-        remoteVttUrlRef.current = null;
+  const handleSelectSubtitle = useCallback(
+    async (option: ActiveSubtitleOption | null, isAuto = false) => {
+      if (!isAuto) {
+        manualSubChoiceRef.current = true;
       }
-    };
+      const reqId = ++subRequestIdRef.current;
+      const clearRemoteUrl = () => {
+        if (remoteVttUrlRef.current) {
+          URL.revokeObjectURL(remoteVttUrlRef.current);
+          remoteVttUrlRef.current = null;
+        }
+      };
 
-    if (!option) {
-      clearRemoteUrl();
-      setSelectedSubId(null);
-      setActiveCues([]);
-      setActiveVttUrl(null);
-      setLoadingActiveSub(false);
-      return;
-    }
-
-    if (option.isLocal) {
-      const local = localSubtitles.find((l) => l.id === option.id);
-      if (local) {
+      if (!option) {
         clearRemoteUrl();
-        setSelectedSubId(local.id);
-        setActiveCues(local.cues);
-        setActiveVttUrl(local.vttBlobUrl);
+        setSelectedSubId(null);
+        setActiveCues([]);
+        setActiveVttUrl(null);
         setLoadingActiveSub(false);
-      }
-      return;
-    }
-
-    if (!option.url) return;
-    setSelectedSubId(option.id);
-    setLoadingActiveSub(true);
-    try {
-      const { cues, vttBlobUrl } = await fetchAndParseSubtitle(option.url, corsRef.current);
-      if (subRequestIdRef.current !== reqId) {
-        URL.revokeObjectURL(vttBlobUrl);
         return;
       }
-      clearRemoteUrl();
-      remoteVttUrlRef.current = vttBlobUrl;
-      setActiveCues(cues);
-      setActiveVttUrl(vttBlobUrl);
-      pushToast(`Legenda carregada (${cues.length} falas).`, 'success');
-    } catch (err) {
-      if (subRequestIdRef.current !== reqId) return;
-      pushToast(
-        err instanceof Error ? err.message : 'Erro ao carregar legenda.',
-        'error',
-      );
-      clearRemoteUrl();
-      setSelectedSubId(null);
-      setActiveCues([]);
-      setActiveVttUrl(null);
-    } finally {
-      if (subRequestIdRef.current === reqId) {
-        setLoadingActiveSub(false);
+
+      if (option.isLocal) {
+        const local = localSubtitles.find((l) => l.id === option.id);
+        if (local) {
+          clearRemoteUrl();
+          setSelectedSubId(local.id);
+          setActiveCues(local.cues);
+          setActiveVttUrl(local.vttBlobUrl);
+          setLoadingActiveSub(false);
+        }
+        return;
       }
+
+      if (!option.url) return;
+      setSelectedSubId(option.id);
+      setLoadingActiveSub(true);
+      try {
+        const { cues, vttBlobUrl } = await fetchAndParseSubtitle(option.url, corsRef.current);
+        if (subRequestIdRef.current !== reqId) {
+          URL.revokeObjectURL(vttBlobUrl);
+          return;
+        }
+        clearRemoteUrl();
+        remoteVttUrlRef.current = vttBlobUrl;
+        setActiveCues(cues);
+        setActiveVttUrl(vttBlobUrl);
+        pushToast(
+          isAuto
+            ? `Legenda automática ativada (${option.lang.toUpperCase()} • ${cues.length} falas).`
+            : `Legenda carregada (${cues.length} falas).`,
+          'success',
+        );
+      } catch (err) {
+        if (subRequestIdRef.current !== reqId) return;
+        if (!isAuto) {
+          pushToast(
+            err instanceof Error ? err.message : 'Erro ao carregar legenda.',
+            'error',
+          );
+        }
+        clearRemoteUrl();
+        setSelectedSubId(null);
+        setActiveCues([]);
+        setActiveVttUrl(null);
+      } finally {
+        if (subRequestIdRef.current === reqId) {
+          setLoadingActiveSub(false);
+        }
+      }
+    },
+    [localSubtitles, pushToast],
+  );
+
+  const autoSubLang = settings.autoSubtitleLanguage ?? 'pob';
+  const mergedSubsKey = mergedAddonSubtitles.map((s) => `${s.addonId}:${s.id}`).join('|');
+
+  useEffect(() => {
+    if (
+      manualSubChoiceRef.current ||
+      selectedSubId !== null ||
+      loadingActiveSub ||
+      autoSubLang === 'off' ||
+      mergedAddonSubtitles.length === 0
+    ) {
+      return;
     }
-  };
+    const candidate = findPreferredSubtitle(mergedAddonSubtitles, autoSubLang);
+    if (!candidate || !candidate.url) return;
+
+    const optionId = `${candidate.addonId}:${candidate.id}`;
+    if (autoSubTriedRef.current.has(optionId)) return;
+    autoSubTriedRef.current.add(optionId);
+
+    void handleSelectSubtitle(
+      {
+        id: optionId,
+        label: candidate.label || `${candidate.lang.toUpperCase()} — ${candidate.addonName}`,
+        lang: candidate.lang,
+        url: candidate.url,
+      },
+      true,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mergedSubsKey, autoSubLang, selectedSubId, loadingActiveSub, handleSelectSubtitle]);
 
   const handleUploadLocalSubtitle = async (file: File) => {
+    manualSubChoiceRef.current = true;
     try {
       const text = await file.text();
       const { cues, vttContent } = parseSubtitleText(text);
@@ -678,10 +730,14 @@ export function VideoPlayer({
       .map((s) => {
         const parsed = parseStreamMetadata(s);
         const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
-        return { stream: s, compat };
+        const sortScore = scoreStreamPreference(s, parsed, canResolveP2p, {
+          preferredAudioLanguage: settings.preferredAudioLanguage,
+          preferredQuality: settings.preferredQuality,
+        });
+        return { stream: s, compat, sortScore };
       })
       .filter((item) => item.compat.compatible)
-      .sort((a, b) => b.compat.score - a.compat.score);
+      .sort((a, b) => b.sortScore - a.sortScore);
 
     return candidates[0]?.stream ?? null;
   }, [streamGroups, streamUrl, failedStreamUrls, settings]);
@@ -1296,7 +1352,9 @@ export function VideoPlayer({
       {/* Top Gradient & Header */}
       <div
         className={`absolute top-0 left-0 right-0 z-20 p-4 sm:p-6 bg-gradient-to-b from-black/85 via-black/40 to-transparent transition-opacity duration-300 flex items-center justify-between gap-4 ${
-          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          controlsVisible && !isInitialLoading && !mediaError
+            ? 'opacity-100'
+            : 'opacity-0 pointer-events-none'
         }`}
       >
         <div className="flex items-center gap-3 min-w-0">
@@ -1363,7 +1421,14 @@ export function VideoPlayer({
       </div>
 
       {/* Mobile Center Touch Controls Overlay */}
-      {!mediaError && !isInitialLoading && !isBuffering && !hasEnded && controlsVisible && (
+      {!mediaError &&
+        !isInitialLoading &&
+        !isBuffering &&
+        !hasEnded &&
+        controlsVisible &&
+        !showSubMenu &&
+        !showStreamSwitcher &&
+        !showSpeedMenu && (
         <div
           onClick={(e) => {
             e.stopPropagation();

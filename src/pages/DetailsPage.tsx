@@ -25,6 +25,7 @@ import {
   buildMagnetUrl,
   evaluateStreamCompatibility,
   parseStreamMetadata,
+  scoreStreamPreference,
 } from '../services/streamParser';
 import { checkTorboxCachedHashes, resolveTorboxTorrentStream } from '../services/torboxService';
 import type { StremioStream, StremioVideo } from '../types/stremio';
@@ -387,19 +388,31 @@ export function DetailsPage() {
         const parsed = parseStreamMetadata(stream);
         const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
         const isFailed = Boolean(stream.url && failedStreamUrls[stream.url]);
+        const sortScore = isFailed
+          ? -1
+          : scoreStreamPreference(stream, parsed, canResolveP2p, {
+              preferredAudioLanguage: settings.preferredAudioLanguage,
+              preferredQuality: settings.preferredQuality,
+            });
         return {
           addon: group.addon,
           stream,
           sIdx,
           compatible: !isFailed && compat.compatible,
-          sortScore: isFailed ? -1 : compat.score,
+          sortScore,
         };
       }),
     );
 
     entries.sort((a, b) => b.sortScore - a.sortScore);
     return entries;
-  }, [visibleGroups, canResolveP2p, failedStreamUrls]);
+  }, [
+    visibleGroups,
+    canResolveP2p,
+    failedStreamUrls,
+    settings.preferredAudioLanguage,
+    settings.preferredQuality,
+  ]);
 
   const compatibleCount = sortedEntries.filter((e) => e.compatible).length;
   const displayedEntries = onlyCompatible

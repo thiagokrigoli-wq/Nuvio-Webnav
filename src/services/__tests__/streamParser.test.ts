@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   evaluateStreamCompatibility,
   isHlsStreamUrl,
+  matchesPreferredLanguage,
   parseStreamMetadata,
+  scoreStreamPreference,
 } from '../streamParser';
 
 describe('streamParser', () => {
@@ -61,5 +63,33 @@ describe('streamParser', () => {
     const compat = evaluateStreamCompatibility(stream, parsed, false);
     expect(compat.compatible).toBe(false);
     expect(compat.reason).toContain('HTTP');
+  });
+
+  it('ranks compatible preferred language and quality above non-preferred streams while keeping compatibility primary', () => {
+    const ptbrMp4 = {
+      name: '[TB+] Addon',
+      description: 'Filme.2024.1080p.PT-BR.x264.mp4',
+      url: 'https://cdn.example.com/filme-ptbr.mp4',
+    };
+    const engMp4 = {
+      name: '[TB+] Addon',
+      description: 'Movie.2024.1080p.ENG.x264.mp4',
+      url: 'https://cdn.example.com/filme-eng.mp4',
+    };
+    const ptbrAvi = {
+      name: 'Addon',
+      description: 'Filme.2024.1080p.PT-BR.avi',
+      url: 'https://cdn.example.com/filme-ptbr.avi',
+    };
+
+    const prefs = { preferredAudioLanguage: 'PT-BR' as const, preferredQuality: '1080p' as const };
+    const sPt = scoreStreamPreference(ptbrMp4, parseStreamMetadata(ptbrMp4), true, prefs);
+    const sEng = scoreStreamPreference(engMp4, parseStreamMetadata(engMp4), true, prefs);
+    const sAvi = scoreStreamPreference(ptbrAvi, parseStreamMetadata(ptbrAvi), true, prefs);
+
+    expect(sPt).toBeGreaterThan(sEng);
+    expect(sEng).toBeGreaterThan(sAvi);
+    expect(matchesPreferredLanguage(parseStreamMetadata(ptbrMp4), 'PT-BR')).toBe(true);
+    expect(matchesPreferredLanguage(parseStreamMetadata(engMp4), 'PT-BR')).toBe(false);
   });
 });

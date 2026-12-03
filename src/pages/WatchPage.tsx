@@ -6,7 +6,11 @@ import { VideoPlayer } from '../components/player/VideoPlayer';
 import { PlayerLoadingOverlay } from '../components/player/PlayerLoadingOverlay';
 import { StreamItem } from '../components/media/StreamItem';
 import { resolveTorboxTorrentStream } from '../services/torboxService';
-import { evaluateStreamCompatibility, parseStreamMetadata } from '../services/streamParser';
+import {
+  evaluateStreamCompatibility,
+  parseStreamMetadata,
+  scoreStreamPreference,
+} from '../services/streamParser';
 import { enterImmersivePlayerMode } from '../utils/fullscreen';
 import type { StremioStream, StremioSubtitle } from '../types/stremio';
 import { useAppStore } from '../store/useAppStore';
@@ -237,18 +241,31 @@ export function WatchPage() {
         const parsed = parseStreamMetadata(stream);
         const compat = evaluateStreamCompatibility(stream, parsed, canResolveP2p);
         const isFailed = Boolean(stream.url && failedStreamUrls[stream.url]);
+        const sortScore = isFailed
+          ? -1
+          : scoreStreamPreference(stream, parsed, canResolveP2p, {
+              preferredAudioLanguage: settings.preferredAudioLanguage,
+              preferredQuality: settings.preferredQuality,
+            });
         return {
           addon: group.addon,
           stream,
           sIdx,
           compatible: !isFailed && compat.compatible,
-          sortScore: isFailed ? -1 : compat.score,
+          sortScore,
         };
       }),
     );
     list.sort((a, b) => b.sortScore - a.sortScore);
     return list;
-  }, [groups, addonFilter, canResolveP2p, failedStreamUrls]);
+  }, [
+    groups,
+    addonFilter,
+    canResolveP2p,
+    failedStreamUrls,
+    settings.preferredAudioLanguage,
+    settings.preferredQuality,
+  ]);
 
   const handleSwitchStream = async (stream: StremioStream) => {
     const ownerAddon = groups.find((g) => g.streams.includes(stream));

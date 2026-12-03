@@ -1,4 +1,5 @@
 import { applyCorsProxy, type CorsConfig } from './stremioClient';
+import type { AutoSubtitleLanguage } from '../types/app';
 
 export interface SubtitleCue {
   startSeconds: number;
@@ -176,4 +177,55 @@ export async function fetchAndParseSubtitle(
     cues,
     vttBlobUrl: createVttBlobUrl(vttContent),
   };
+}
+
+export interface SubtitleCandidate {
+  id: string;
+  lang?: string;
+  url?: string;
+  addonName?: string;
+}
+
+export function findPreferredSubtitle<T extends SubtitleCandidate>(
+  subtitles: T[],
+  prefLang?: AutoSubtitleLanguage,
+): T | undefined {
+  if (!prefLang || prefLang === 'off' || subtitles.length === 0) return undefined;
+  const playable = subtitles.filter((s) => Boolean(s.url));
+  if (playable.length === 0) return undefined;
+
+  const scoreSub = (sub: T): number => {
+    const raw = `${sub.lang ?? ''} ${sub.id ?? ''}`.toLowerCase();
+    if (prefLang === 'pob') {
+      if (/\b(pob|pb|pt-?br|ptbr)\b|brazil|brasil/.test(raw)) return 100;
+      if (/\b(por|pt)\b|portugu/.test(raw)) return 60;
+      return 0;
+    }
+    if (prefLang === 'por') {
+      if (/\b(pt-?pt|por)\b|portugal/.test(raw)) return 100;
+      if (/\bpt\b|portugu/.test(raw)) return 75;
+      if (/\b(pob|pb|pt-?br)\b/.test(raw)) return 40;
+      return 0;
+    }
+    if (prefLang === 'eng') {
+      if (/\b(eng|en|en-?us|en-?gb)\b|english/.test(raw)) return 100;
+      return 0;
+    }
+    if (prefLang === 'spa') {
+      if (/\b(spa|es|es-?la|latino)\b|spanish|espa[nñ]ol/.test(raw)) return 100;
+      return 0;
+    }
+    return 0;
+  };
+
+  let best: T | undefined;
+  let bestScore = 0;
+  for (const sub of playable) {
+    const score = scoreSub(sub);
+    if (score > bestScore) {
+      bestScore = score;
+      best = sub;
+    }
+  }
+  return best;
 }

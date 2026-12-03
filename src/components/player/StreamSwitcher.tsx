@@ -4,7 +4,9 @@ import type { StremioStream } from '../../types/stremio';
 import type { InstalledAddon } from '../../types/app';
 import {
   evaluateStreamCompatibility,
+  matchesPreferredLanguage,
   parseStreamMetadata,
+  scoreStreamPreference,
 } from '../../services/streamParser';
 import { Badge } from '../ui/Toast';
 import { useAppStore } from '../../store/useAppStore';
@@ -68,6 +70,12 @@ export function StreamSwitcher({
           const parsed = parseStreamMetadata(s);
           const compat = evaluateStreamCompatibility(s, parsed, canResolveP2p);
           const failedReason = s.url ? failedStreamUrls[s.url] : undefined;
+          const sortScore = failedReason
+            ? -1
+            : scoreStreamPreference(s, parsed, canResolveP2p, {
+                preferredAudioLanguage: settings.preferredAudioLanguage,
+                preferredQuality: settings.preferredQuality,
+              });
           return {
             addonId: g.addon.id,
             addonName: g.addon.manifest.name,
@@ -76,14 +84,23 @@ export function StreamSwitcher({
             compat,
             failedReason,
             effectiveCompatible: !failedReason && compat.compatible,
-            sortScore: failedReason ? -1 : compat.score,
+            isPreferredLang: matchesPreferredLanguage(parsed, settings.preferredAudioLanguage),
+            sortScore,
           };
         }),
     );
 
     mapped.sort((a, b) => b.sortScore - a.sortScore);
     return mapped;
-  }, [groups, selectedAddonId, torboxEnabled, canResolveP2p, failedStreamUrls]);
+  }, [
+    groups,
+    selectedAddonId,
+    torboxEnabled,
+    canResolveP2p,
+    failedStreamUrls,
+    settings.preferredAudioLanguage,
+    settings.preferredQuality,
+  ]);
 
   if (!open) return null;
 
@@ -97,7 +114,7 @@ export function StreamSwitcher({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-20 right-3 left-3 sm:left-auto sm:right-4 z-40 sm:w-[440px] max-h-[72vh] rounded-2xl nv-glass shadow-2xl flex flex-col overflow-hidden"
+      className="absolute bottom-20 right-3 left-3 sm:left-auto sm:right-4 z-40 sm:w-[440px] max-h-[72vh] rounded-2xl bg-[#0F0F14]/95 backdrop-blur-2xl border border-white/15 shadow-2xl flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
         <h3 className="text-sm font-semibold text-white">Trocar Fonte de Stream</h3>
@@ -167,7 +184,7 @@ export function StreamSwitcher({
             Nenhum stream encontrado para este filtro/addon.
           </p>
         ) : (
-          visibleItems.map(({ addonId, addonName, stream, parsed, compat, failedReason }, idx) => {
+          visibleItems.map(({ addonId, addonName, stream, parsed, compat, failedReason, isPreferredLang }, idx) => {
             const active = stream.url === currentStreamUrl;
             return (
               <button
@@ -220,6 +237,7 @@ export function StreamSwitcher({
                   {parsed.resolution && <Badge variant="cyan">{parsed.resolution}</Badge>}
                   {parsed.hdr && <Badge variant="amber">{parsed.hdr}</Badge>}
                   {parsed.isCached && <Badge variant="emerald">{parsed.debridService || 'Cached'}</Badge>}
+                  {isPreferredLang && <Badge variant="primary">Preferido</Badge>}
                   {parsed.sizeLabel && <Badge>{parsed.sizeLabel}</Badge>}
                 </div>
               </button>

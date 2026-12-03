@@ -41,6 +41,9 @@ export function createDefaultSettings(): ProfileSettings {
     torboxApiKey: '',
     autoPlayNextEpisode: true,
     defaultPlaybackRate: 1,
+    preferredAudioLanguage: 'PT-BR',
+    preferredQuality: 'auto',
+    autoSubtitleLanguage: 'pob',
     subtitleSettings: {
       fontSize: 24,
       textColor: '#FFFFFF',

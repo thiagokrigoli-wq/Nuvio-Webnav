@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSubtitleText } from '../subtitleService';
+import { findPreferredSubtitle, parseSubtitleText } from '../subtitleService';
 
 describe('subtitleService', () => {
   it('parses UTF-8 BOM SRT subtitles and emits sorted WebVTT', () => {
@@ -65,5 +65,18 @@ Dialogue: 0,0:01:02.50,0:01:06.00,Default,{\\an8}Texto\\Ncom, vírgula`;
       endSeconds: 66,
       text: 'Texto\ncom, vírgula',
     });
+  });
+
+  it('picks explicit PT-BR subtitle before generic Portuguese and respects off setting', () => {
+    const subs = [
+      { id: '1', lang: 'eng', url: 'https://subs.example.com/en.srt' },
+      { id: '2', lang: 'por', url: 'https://subs.example.com/pt.srt' },
+      { id: '3', lang: 'pob', url: 'https://subs.example.com/ptbr.srt' },
+    ];
+
+    expect(findPreferredSubtitle(subs, 'pob')?.id).toBe('3');
+    expect(findPreferredSubtitle(subs, 'por')?.id).toBe('2');
+    expect(findPreferredSubtitle(subs, 'eng')?.id).toBe('1');
+    expect(findPreferredSubtitle(subs, 'off')).toBeUndefined();
   });
 });
